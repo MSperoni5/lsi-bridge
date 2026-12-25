@@ -1,0 +1,50 @@
+# A tag such as v1.0.0 makes GitHub itself build the DLL and publish a release
+# with it. GitHub adds the source of that version by itself.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        shell: pwsh
+        run: |
+          $version = "$env:GITHUB_REF_NAME".Substring(1)
+          if (-not (Select-String -Path lsi-bridge.c -SimpleMatch "#define VERSION `"$version`"" -Quiet)) {
+            throw "the source is not version $version"
+          }
+      - name: Build
+        shell: cmd
+        run: .\build.bat
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "$env:GITHUB_REF_NAME".Substring(1)
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $tools = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+          $hash = (Get-FileHash lsi-bridge.dll).Hash.ToLower()
+          @(
+            '```text'
+            "sha256  $hash"
+            "msvc    $tools"
+            "commit  $env:GITHUB_SHA"
+            "game    1.0.2.1"
+            '```'
+            ""
+            "**Per giocare**: scarica lsi-bridge.dll e, a gioco chiuso, copiala in ``mods\sixm-mods``."
+            ""
+            "**Per compilarla da soli**: [la guida passo per passo](https://github.com/$env:GITHUB_REPOSITORY#compilarla-da-soli). Il file deve avere lo stesso sha256 scritto qui sopra."
+          ) | Set-Content notes.md -Encoding utf8
+          # A release may be made again only while the repository is private and nobody has it.
+          if ((gh repo view --json isPrivate --jq .isPrivate) -eq "true") {
+            gh release delete $env:GITHUB_REF_NAME --yes 2>$null
+          }
+          gh release create $env:GITHUB_REF_NAME lsi-bridge.dll --verify-tag --title "lsi-bridge $version" --notes-file notes.md
+          if ($LASTEXITCODE -ne 0) { exit 1 }

@@ -1,0 +1,58 @@
+lsi-bridge License
+
+Copyright (c) 2026 MSperoni5 (https://github.com/MSperoni5)
+All rights reserved, except as permitted below.
+
+"Software" means the source code in this repository and the DLL built from it,
+including the one published in the releases.
+
+1. What you may do, free of charge
+
+   a. Read the code, study it and have it analysed by anyone you like, including
+      with automated or artificial intelligence tools.
+   b. Download the Software and build it without changes.
+   c. Install and use the DLL to play on the Leonida Stories Italia server.
+   d. Talk about it and quote short parts of it, saying where they come from, for
+      example to report a bug or a security problem.
+
+2. What you may not do without the copyright holder's written permission
+
+   a. Redistribute or republish the Software, modified or not.
+   b. Modify it or adapt it for other servers or other projects.
+   c. Use its code, or parts of it, in other programs.
+   d. Sell it or use it for commercial purposes.
+   e. Remove or change this license or the copyright notice.
+
+   This does not limit the rights that the law gives you in any case, nor those
+   that GitHub's terms give its users, such as viewing a public repository and
+   forking it within GitHub.
+
+3. Duration
+
+   Whoever breaks these conditions loses the permissions in section 1. The
+   copyright holder may change the license of future versions; versions already
+   published keep the license they came with.
+
+4. No warranty
+
+   The Software is provided "as is", without warranty of any kind, express or
+   implied. You use it at your own risk. To the extent permitted by law, the
+   copyright holder is not liable for any damage arising from its use or from
+   the inability to use it, including problems with the game, your computer, your
+   data or your accounts.
+
+5. Products of others
+
+   This license covers only the Software. The game, FasterMP and their trademarks
+   belong to their respective owners, who have not approved or endorsed this
+   project. Complying with their terms is up to those who use them.
+
+   The Leonida Stories Italia name, logo and images in this repository are not
+   part of the Software: they may not be reused without written permission.
+
+6. Governing law
+
+   This license is governed by Italian law, without affecting the protections
+   that the law of your country guarantees you as a consumer.
+
+To ask for permission, open an Issue in this repository.
