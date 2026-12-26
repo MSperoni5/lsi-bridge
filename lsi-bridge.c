@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <psapi.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -19,7 +20,7 @@ typedef struct {
 
 #define NAME "lsi-bridge"
 
-#define VERSION "1.2.0"
+#define VERSION "1.3.0"
 
 #define GAME_STAMP 1794606036u
 #define GAME_IMAGE 184995840u
@@ -77,6 +78,9 @@ typedef struct {
 #define FADE_IS_IN 0x188
 #define SET_ALPHA 0x194F690u
 #define SHOW_PART 0x66A2E0u
+#define MARK_PART 0x76C100u
+
+static const uint32_t BOX_KINDS[] = { 0x631AD00, 0x6310470, 0x63100A0 };
 #define FIND_TAB 0x5918F0u
 #define TAB_BAR 0x1C8
 #define BAR_FIRST 0x338
@@ -84,6 +88,7 @@ typedef struct {
 #define PART_PARENT 0x70
 #define PART_NAME 0x134
 #define PART_WANTED 0x154
+#define PART_SEEN 0x155
 #define PART_ALPHA 0x157
 #define PART_COUNT 0x16C
 #define PART_PARTS 0x170
@@ -146,6 +151,12 @@ static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LI
 #define HOLD_SIZE 0x58
 #define DRAWN_ID 0
 #define DRAWN_PROGRESS 0x10
+#define DRAWN_NEXT 0xC
+#define DRAWN_ORDER 0x88
+#define HINTS 0x78AEEE0u
+#define HINTS_ASKS 0x20
+#define HINTS_ASKED 0x28
+#define SIDE_BY_SIDE 1
 
 #define MOST_PROMPTS 64
 #define MOST_TOLD 12
@@ -155,7 +166,10 @@ static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LI
 #define LENS_NEAR 0.5f
 #define MOST_ROWS 12
 #define ROW_CODE 0xf0000000u
+#define NAME_CODE 0xe0000000u
 #define MOST_WORDS 48
+#define MOST_SIGNS 2
+#define WITH_SIGNS (MOST_WORDS + 6 + 9 * MOST_SIGNS)
 #define MOST_READ 400
 #define MOST_SEEN 1024
 #define MOST_LINES 400
@@ -170,10 +184,21 @@ static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LI
 #define PRESS_MARK "lsi_press "
 #define HIDE_MARK "lsi_hide "
 
+#define HIDE_MORE_MARK "lsi_hide2 "
+
+#define ALLOW_MARK "lsi_allow "
+#define ALLOW_NAME "LARP_FREEMODE_ALLOW"
+#define MOST_ALLOWED 16
+
 #define GONE_MARK "|0|off"
 
 #define MENU_MARK "lsi_menu "
 #define MOST_CHOICES 60
+
+#define WORDS_MARK "lsi_words "
+
+#define GAMES_MARK "lsi_games "
+#define MOST_GAMES 2
 
 #define MODS_MARK "lsi_mods "
 #define MOST_MODS 32
@@ -195,9 +220,9 @@ static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LI
 #define CLOSE_LOOK 0x6ed830b6u
 #define STICK_SPEED 900.0f
 #define STICK_DEAD 0.25f
+#define WHEEL_STEP 90.0f
+#define SCROLLS 'v'
 #define STICK_OWED 0.15f
-
-static const uint32_t MAP_COMMANDS[] = { 0x8dddc16e, 0xb28245d7, 0x65678015, 0xf88f25be, 0xd0910414, 0x4ce9b3cb, 0xe4fbd04e, 0x11e590f1 };
 
 typedef struct {
 	uint8_t* prompt;
@@ -208,12 +233,14 @@ typedef struct {
 	int where;
 	int in_world;
 	int in_list;
+	int order, next;
 	int loose;
 	float progress, furthest;
 	int full;
 	float at[3];
 	int kind;
 	char button;
+	char more[4];
 	uint32_t ms;
 	int has_place;
 	int in_corner;
@@ -263,19 +290,24 @@ static uint32_t mods_told;
 static ULONGLONG next_mod;
 static char* menu_label;
 static size_t menu_room;
+static char* words_label;
+static size_t words_room;
+static char* games_label;
+static size_t games_room;
 static volatile LONG is_gone;
 
 #define QUIET_FOR 1500
 static int quiet = QUIET_FOR;
 static uint32_t last_number = ~0u;
 static int is_away(void) { return quiet >= QUIET_FOR; }
+static int is_halted;
 static volatile LONG is_on;
 static uint8_t* volatile menu_panel;
 static uint8_t menu_alpha;
 static uint8_t* menu_type;
 static volatile LONG menu_focus = -1;
 static volatile LONG menu_done = -1;
-typedef struct { char words[MOST_WORDS + 2]; uint8_t on; } Choice;
+typedef struct { char words[WITH_SIGNS]; uint8_t on; } Choice;
 static Choice choices[MOST_CHOICES];
 static int choices_count, choices_next;
 static uint32_t menu_number;
@@ -299,6 +331,8 @@ static SRWLOCK mods_lock = SRWLOCK_INIT;
 static SRWLOCK looking = SRWLOCK_INIT;
 static ULONGLONG next_look;
 
+#define BY_MOVE 1
+#define BY_WHEEL 2
 static volatile LONG is_close;
 static volatile LONG is_heard;
 static SRWLOCK moving = SRWLOCK_INIT;
@@ -437,6 +471,7 @@ static void on_action(uint8_t** slot, uint8_t* about, uint8_t* action, uint64_t 
 	ReleaseSRWLockExclusive(&lock);
 }
 
+static int is_repeated(const uint8_t* prompt);
 static int take(uint8_t* prompt, const uint8_t* drawn, int shown, int where, int in_world) {
 	AcquireSRWLockExclusive(&lock);
 	Prompt* one = prompt ? find_prompt(prompt) : NULL;
@@ -448,11 +483,13 @@ static int take(uint8_t* prompt, const uint8_t* drawn, int shown, int where, int
 	if (one && shown && in_world) one->in_world = 1, one->in_list = 0;
 	else if (one && shown && (where == IN_LIST || !one->in_world)) one->in_list = 1, one->in_world = 0;
 
-	int ours = one && is_taken(one) && (press_kind(prompt) != 2 || one->in_list || is_phone);
+	int ours = one && is_taken(one) && (press_kind(prompt) != 2 || one->in_list || is_phone || is_repeated(prompt));
 	if (one && drawn) {
 		one->id = *(uint64_t*)(drawn + DRAWN_ID);
 		one->drawn = shown;
 		one->where = where;
+		one->order = *(int*)(drawn + DRAWN_ORDER);
+		one->next = drawn[DRAWN_NEXT];
 		one->progress = *(float*)(drawn + DRAWN_PROGRESS);
 		if (one->progress > one->furthest) one->furthest = one->progress;
 		if (one->progress >= FULL) one->full = FULL_FOR;
@@ -483,12 +520,24 @@ static int read_command(uint16_t number, uint8_t* about) {
 	return read_at(self, table + (size_t)number * COMMAND_SIZE, about, COMMAND_SIZE);
 }
 
-static void strip_words(const char* all, int length, char* into) {
-	int count = 0, i = 0;
+static void strip_words(const char* all, int length, char* into, int colours) {
+	int count = 0, i = 0, is_in = 0;
 	while (i < length && all[i] && count <= MOST_WORDS) {
 		const char* end = all[i] == '~' ? strchr(all + i + 1, '~') : NULL;
-		if (end) { i = (int)(end - all) + 1; continue; }
+		if (end) {
+			const char* mark = all + i + 1;
+			int is_grey = !strncmp(mark, "COLOR_GREY", 10);
+			if (colours && is_grey != is_in && (is_grey || end - mark == 1 || !strncmp(mark, "COLOR_", 6))) {
+				is_in = is_grey;
+				if (!is_in && count && into[count - 1] == '{') count--;
+				else if (is_in && count && into[count - 1] == '}') count--;
+				else into[count++] = is_in ? '{' : '}';
+			}
+			i = (int)(end - all) + 1;
+			continue;
+		}
 		char letter = (uint8_t)all[i] < ' ' || all[i] == '|' ? ' ' : all[i];
+		if (colours && (letter == '{' || letter == '}')) letter = ' ';
 		i++;
 		if (letter != ' ' || (count && into[count - 1] != ' ')) into[count++] = letter;
 	}
@@ -497,7 +546,57 @@ static void strip_words(const char* all, int length, char* into) {
 	into[count] = 0;
 }
 
-static void read_words(const uint8_t* from, char* into) {
+static int is_pool(uint8_t* about) {
+	uint8_t* pool;
+	HANDLE self = GetCurrentProcess();
+	return read_at(self, base + BLIPS, &pool, 8) && pool && read_at(self, pool, about, 0x38) && *(uint8_t**)about && *(uint8_t**)(about + 0x28)
+		&& *(uint32_t*)(about + 8) == BLIP_SIZE && *(uint32_t*)(about + 0xC) < 0x10000;
+}
+
+static uint32_t find_picture(uint32_t number) {
+	uint8_t about[0x38];
+	if (!number || !is_pool(about)) return 0;
+	const uint32_t* flags = *(uint32_t**)(about + 0x28);
+	uint32_t count = *(uint32_t*)(about + 0xC), mask = *(uint32_t*)(about + 0x30);
+	for (uint32_t i = 0; i < count; i++) {
+		const uint8_t* blip = *(uint8_t**)about + (size_t)i * BLIP_SIZE;
+		if ((flags[i] & mask) == mask && *(uint32_t*)(blip + BLIP_NAME) == number) return *(uint32_t*)(blip + BLIP_PICTURE);
+	}
+	return 0;
+}
+
+static void add_sign(const char* all, char* into) {
+	char signs[4 + 9 * MOST_SIGNS] = { 0 };
+	size_t used = 0, length = strlen(into);
+	char sign = strstr(all, "~BLIP_STYLE_PARTNER_") ? '3' : strstr(all, "~BLIP_PICKER_") ? '2' : 0;
+	if (sign) used = (size_t)snprintf(signs, sizeof signs, "#%c", sign);
+	for (const char* at = all; !sign && used < 9 * MOST_SIGNS;) {
+		while (*at == ' ') at++;
+		const char* end = *at == '~' ? strchr(at + 1, '~') : NULL;
+		if (!end) break;
+		const char* rest = !strncmp(at, "~BLIP_", 6) ? at + 6 : !strncmp(at, "~LBLIP_", 7) ? at + 7 : NULL;
+		uint32_t name = 0;
+		if (rest && *rest >= '0' && *rest <= '9') name = find_picture((uint32_t)strtoul(rest, NULL, 10));
+		else if (rest) {
+			for (const char* letter = at + 1; letter < end; letter++) {
+				name += (uint8_t)*letter;
+				name += name << 10;
+				name ^= name >> 6;
+			}
+			name += name << 3;
+			name ^= name >> 11;
+			name += name << 15;
+		}
+		if (name) used += (size_t)snprintf(signs + used, sizeof signs - used, "#%08x", name);
+		at = end + 1;
+	}
+	if (!used) return;
+	if (length) signs[used++] = ' ';
+	memmove(into + used, into, length + 1);
+	memcpy(into, signs, used);
+}
+
+static void read_words(const uint8_t* from, char* into, int colours) {
 	char all[MOST_READ + 1];
 	const uint8_t* at = NULL;
 	int is_inside = from[WORDS_SIZE - 1] & 0x80;
@@ -510,7 +609,8 @@ static void read_words(const uint8_t* from, char* into) {
 		if (!at || !length || !read_at(GetCurrentProcess(), at, all, length)) return;
 	}
 	all[length] = 0;
-	strip_words(all, length, into);
+	strip_words(all, length, into, colours);
+	add_sign(all, into);
 }
 
 static float size_of(const float* two) { return sqrtf(two[0] * two[0] + two[1] * two[1]); }
@@ -560,9 +660,12 @@ static LRESULT CALLBACK on_mouse(int code, WPARAM what, LPARAM with) {
 	const MSLLHOOKSTRUCT* move = (const MSLLHOOKSTRUCT*)with;
 	POINT from;
 	DWORD owner = 0;
-	if (code == HC_ACTION && what == WM_MOUSEMOVE && is_close && !(move->flags & LLMHF_INJECTED)) {
+	int is_move = what == WM_MOUSEMOVE && is_close & BY_MOVE, is_wheel = what == WM_MOUSEWHEEL && is_close & BY_WHEEL;
+	if (code == HC_ACTION && (is_move || is_wheel) && !(move->flags & LLMHF_INJECTED)) {
 		GetWindowThreadProcessId(GetForegroundWindow(), &owner);
-		if (owner == GetCurrentProcessId() && GetCursorPos(&from)) add_move((float)(move->pt.x - from.x), (float)(move->pt.y - from.y));
+		if (owner != GetCurrentProcessId()) return CallNextHookEx(NULL, code, what, with);
+		if (is_wheel) add_move(0, (float)(short)HIWORD(move->mouseData) / -WHEEL_DELTA * WHEEL_STEP);
+		else if (GetCursorPos(&from)) add_move((float)(move->pt.x - from.x), (float)(move->pt.y - from.y));
 	}
 	return CallNextHookEx(NULL, code, what, with);
 }
@@ -584,18 +687,21 @@ static DWORD WINAPI hear_mouse(void* with) {
 	return 0;
 }
 
+static void look_told(LONG how) {
+	char text[96];
+	if (!how || lines >= MOST_LINES) return;
+	snprintf(text, sizeof text, "%s: the mouse moved %ld points, the stick up to %ld%%", how & BY_MOVE ? "looked from close by" : "scrolled", whole(mouse_total), whole(stick_most * 100));
+	say(text);
+	lines++;
+}
+
 static void look_close(int close) {
-	if (close && !is_close) {
+	if (close != is_close) {
+		look_told(is_close);
 		AcquireSRWLockExclusive(&moving);
 		owed[0] = owed[1] = stick[0] = stick[1] = mouse_total = stick_most = 0;
 		stick_at = 0;
 		ReleaseSRWLockExclusive(&moving);
-	}
-	if (!close && is_close && lines < MOST_LINES) {
-		char text[96];
-		snprintf(text, sizeof text, "looked from close by: the mouse moved %ld points, the stick up to %ld%%", whole(mouse_total), whole(stick_most * 100));
-		say(text);
-		lines++;
 	}
 	InterlockedExchange(&is_close, close);
 	if (!close || InterlockedCompareExchange(&is_heard, 1, 0)) return;
@@ -606,9 +712,17 @@ static void look_close(int close) {
 
 static uint8_t* stands_for(uint8_t* focus) { return *(uint8_t**)(focus + FOCUS_PROMPT); }
 
-static void on_focus_list(void* screen, uint8_t shown, uint8_t* drawn, uint8_t remove, uint8_t* focus) {
+static char name_words[WITH_SIGNS], next_name[WITH_SIGNS];
 
-	if (!stands_for(focus) && is_on) return;
+static void on_focus_list(void* screen, uint8_t shown, uint8_t* drawn, uint8_t remove, uint8_t* focus) {
+	if (!stands_for(focus) && is_on) {
+		char words[WITH_SIGNS] = { 0 };
+		if (shown) read_words(focus + PROMPT_WORDS, words, 1);
+		AcquireSRWLockExclusive(&lock);
+		memcpy(next_name, words, sizeof next_name);
+		ReleaseSRWLockExclusive(&lock);
+		return;
+	}
 	if (stands_for(focus) && take(stands_for(focus), drawn, shown, IN_FOCUS, 0)) return;
 	((void (*)(void*, uint8_t, void*, uint8_t))(base + DRAW_IN_LIST))(screen, shown, drawn, remove);
 }
@@ -640,7 +754,22 @@ static char two_ways(const uint8_t* prompt) {
 	return found == 5 ? 'q' : found == 10 ? 'r' : 0;
 }
 
+static void buttons_of(const uint8_t* prompt, char* into) {
+	int count = *(const int*)(prompt + PROMPT_COMMANDS), many = 0;
+	char both = two_ways(prompt);
+	memset(into, 0, 5);
+	if (both) { into[0] = both; return; }
+	for (int i = 0; i < (count > 1 && count <= 4 ? count : 1); i++) {
+		char button = button_of(*(const uint16_t*)(prompt + PROMPT_COMMAND + 4 * i));
+		if (button && !strchr(into, button)) into[many++] = button;
+	}
+}
+
 static uint16_t command_of(const uint8_t* prompt) { return *(const uint16_t*)(prompt + PROMPT_COMMAND); }
+
+static int is_repeated(const uint8_t* prompt) {
+	return press_kind(prompt) == 2 && *(uint8_t* const*)(prompt + PROMPT_HOLD) && button_of(command_of(prompt));
+}
 
 static float* find_command(uint16_t number, int* on, uint8_t** flags) {
 	uint8_t about[COMMAND_SIZE], *values;
@@ -684,9 +813,13 @@ static uint32_t press(uint8_t* what, void* moment, uint8_t* prompt, int is_tap) 
 	uint32_t code = *(uint32_t*)(prompt + PROMPT_CODE);
 	int ours = 0, done = 0, down = 0, was_down = 0, still = 0, on, kind = press_kind(prompt);
 	uint8_t* flags;
+	char buttons[5];
+	buttons_of(prompt, buttons);
 	if (two_ways(prompt)) kind = 2;
 	AcquireSRWLockExclusive(&lock);
 	Prompt* one = find_prompt(prompt);
+	if (one && one->in_list && buttons[1]) kind = 2;
+	else if (one && !one->in_list && is_repeated(prompt)) kind = 3;
 	ours = is_ours && one && one->code == code && is_taken(one) && kind != 2 && (one->is_told || one->was_down[is_tap]);
 	if (ours) {
 		Held* by = NULL;
@@ -740,17 +873,14 @@ static void on_end(void* slot, void* screen, uint32_t frame, uint32_t part) {
 		prompts[i].shown = prompts[i].drawn;
 		prompts[i].drawn = 0;
 	}
+	memcpy(name_words, next_name, sizeof name_words);
+	next_name[0] = 0;
 	ReleaseSRWLockExclusive(&lock);
 }
 
-typedef struct { char words[MOST_WORDS + 2]; uint16_t command; char button; uint32_t odd; } Row;
+typedef struct { char words[WITH_SIGNS]; uint16_t command; char button; uint32_t odd, from; int order, next; } Row;
 static Row rows[MOST_ROWS], next_rows[MOST_ROWS];
-static int rows_count, next_count, is_map, rows_changed;
-
-static int is_of_map(uint32_t name) {
-	for (int i = 0; i < sizeof MAP_COMMANDS / sizeof *MAP_COMMANDS; i++) if (MAP_COMMANDS[i] == name) return 1;
-	return 0;
-}
+static int rows_count, next_count, rows_changed;
 
 static void on_buttons(void* screen, uint8_t shown, uint8_t* drawn, uint8_t remove, uint8_t* from) {
 	uint8_t about[ROW_SIZE], command[COMMAND_SIZE];
@@ -760,16 +890,20 @@ static void on_buttons(void* screen, uint8_t shown, uint8_t* drawn, uint8_t remo
 		int is_known = read_command(number, command);
 		uint32_t button = is_known ? *(uint32_t*)(command + COMMAND_BUTTON) - 0x3000 : 16;
 		AcquireSRWLockExclusive(&lock);
-		is_map |= is_known && is_of_map(*(uint32_t*)(command + COMMAND_NAME));
-		ours = !is_map && is_on;
+		ours = is_on;
 		if (ours && shown && next_count < MOST_ROWS) {
 			Row* one = &next_rows[next_count++];
 			memset(one, 0, sizeof *one);
 			about[ROW_ICON] = 0;
-			strip_words((char*)about + ROW_WORDS, (int)strlen((char*)about + ROW_WORDS), one->words);
+			strip_words((char*)about + ROW_WORDS, (int)strlen((char*)about + ROW_WORDS), one->words, 1);
+			add_sign((char*)about + ROW_WORDS, one->words);
+			one->order = *(int*)(drawn + DRAWN_ORDER);
+			one->next = drawn[DRAWN_NEXT];
 			one->command = number;
-			one->button = button < 16 ? (char)('a' + button) : 0;
+			one->from = button + 0x3000;
 			one->odd = *(uint32_t*)(about + ROW_ODD);
+
+			one->button = button < 16 ? (char)('a' + button) : button < 20 && number && !one->odd ? (char)('s' + button - 16) : 0;
 		}
 		ReleaseSRWLockExclusive(&lock);
 	}
@@ -782,7 +916,7 @@ static void on_rows_end(void* screen) {
 	rows_changed |= rows_count != next_count || memcmp(rows, next_rows, next_count * sizeof *rows);
 	memcpy(rows, next_rows, sizeof rows);
 	rows_count = next_count;
-	next_count = is_map = 0;
+	next_count = 0;
 	ReleaseSRWLockExclusive(&lock);
 }
 
@@ -887,34 +1021,50 @@ static Hidden hidden[MOST_HIDDEN];
 static int hidden_count;
 
 #define MOST_TOUCHED 128
-static struct { uint8_t* part; void* type; Hidden as; } touched[MOST_TOUCHED];
+static struct { uint8_t* part; void* type; uint32_t name; int is_drawing; Hidden as; } touched[MOST_TOUCHED];
 static int touched_count, next_touched;
 static SRWLOCK hidden_lock = SRWLOCK_INIT;
 
+static struct { uint8_t* part; void* type; uint32_t name; } spoken;
+
+#define MOST_RINGED 8
+static struct { uint8_t* part; void* type; uint32_t name, around; } ringed[MOST_RINGED];
+static int next_ringed;
+
+static int is_clear(char how) { return how == '~' || how == '+' || how == '*'; }
+
 static int is_hidden(const Hidden* one) {
-	for (int i = 0; i < hidden_count; i++) if (hidden[i].around == one->around && hidden[i].name == one->name && hidden[i].how == one->how) return 1;
+	for (int i = 0; i < hidden_count; i++) if (hidden[i].around == one->around && hidden[i].how == one->how && (hidden[i].name == one->name || one->how == '*')) return 1;
 	return 0;
 }
 
-static void touch(uint8_t* part, const Hidden* as) {
+static void set_seen(uint8_t* part, uint8_t is_seen) {
+	part[PART_SEEN] = is_seen;
+	((void (*)(void*, uint32_t))(base + MARK_PART))(part, 1);
+}
+
+static void touch(uint8_t* part, const Hidden* as, int is_drawing) {
 	int i = 0;
 	while (i < touched_count && touched[i].part != part) i++;
 	if (i == MOST_TOUCHED) i = next_touched++ % MOST_TOUCHED;
 	touched[i].part = part;
 	touched[i].type = *(void**)part;
+	touched[i].name = *(uint32_t*)(part + PART_NAME);
+	touched[i].is_drawing = is_drawing;
 	touched[i].as = *as;
 	if (i == touched_count) touched_count++;
 }
 
 static void give_back(void) {
-	uint8_t about[PART_ALPHA + 1], *clear[MOST_TOUCHED];
-	int count = 0, all = 0, clear_count = 0;
+	uint8_t about[PART_ALPHA + 1], *clear[MOST_TOUCHED], *drawings[MOST_TOUCHED];
+	int count = 0, all = 0, clear_count = 0, drawing_count = 0;
 	AcquireSRWLockExclusive(&hidden_lock);
 	for (int i = 0; i < touched_count;) {
 		if (is_hidden(&touched[i].as)) { i++; continue; }
 		uint8_t* part = touched[i].part;
-		if (read_at(GetCurrentProcess(), part, about, sizeof about) && *(void**)about == touched[i].type && *(uint32_t*)(about + PART_NAME) == touched[i].as.name) {
-			if (touched[i].as.how != '~') part[PART_WANTED] = 1;
+		if (read_at(GetCurrentProcess(), part, about, sizeof about) && *(void**)about == touched[i].type && *(uint32_t*)(about + PART_NAME) == touched[i].name) {
+			if (touched[i].is_drawing) drawings[drawing_count++] = part;
+			else if (!is_clear(touched[i].as.how)) part[PART_WANTED] = 1;
 			else if (!about[PART_ALPHA]) clear[clear_count++] = part;
 			count++;
 		}
@@ -923,6 +1073,10 @@ static void give_back(void) {
 	}
 	ReleaseSRWLockExclusive(&hidden_lock);
 	for (int i = 0; i < clear_count; i++) set_alpha(clear[i], 100);
+	for (int i = 0; i < drawing_count; i++) {
+		const uint8_t* around = part_around(drawings[i]);
+		if (drawings[i][PART_WANTED] && (!around || around[PART_SEEN])) set_seen(drawings[i], 1);
+	}
 	if (!all) return;
 	char text[96];
 	snprintf(text, sizeof text, "no longer hidden: %d parts of the screen given back, %d gone", count, all - count);
@@ -934,9 +1088,9 @@ static void hear_hidden(const char* from) {
 	int count = 0;
 	AcquireSRWLockExclusive(&hidden_lock);
 	for (from = strpbrk(from, "|"); from && count < MOST_HIDDEN; from = strpbrk(from + 1, "|:,")) {
-		if (*from == '|') { if (sscanf(from + 1, "%8x", &around) != 1) break; }
+		if (*from == '|') { if (sscanf(from + 1, "%8x", &around) != 1) continue; }
 		else {
-			char how = from[1] == '-' || from[1] == '~' ? from[1] : 0;
+			char how = from[1] == '-' || is_clear(from[1]) ? from[1] : 0;
 			from += how != 0;
 			if (sscanf(from + 1, "%8x", &name) != 1) continue;
 			hidden[count].around = around;
@@ -948,8 +1102,24 @@ static void hear_hidden(const char* from) {
 	ReleaseSRWLockExclusive(&hidden_lock);
 }
 
+#define MOST_AROUND_HIDDEN 12
+static int is_in_hidden(const uint8_t* part) {
+	int is_in = 0;
+	AcquireSRWLockShared(&hidden_lock);
+	for (int up = 0; part && hidden_count && !is_in && up < MOST_AROUND_HIDDEN; up++) {
+		const uint8_t* around = part_around(part);
+		for (int i = 0; around && i < hidden_count; i++) {
+			is_in |= hidden[i].how == '-' && hidden[i].name == *(uint32_t*)(part + PART_NAME) && hidden[i].around == *(uint32_t*)(around + PART_NAME);
+		}
+		part = around;
+	}
+	ReleaseSRWLockShared(&hidden_lock);
+	return is_in;
+}
+
 static void on_show(uint8_t* part) {
 	const uint8_t* around = part_around(part);
+	if (is_in_hidden(around)) return;
 	uint32_t name = *(uint32_t*)(part + PART_NAME);
 	int is_off = 0;
 	char how = 0;
@@ -959,15 +1129,27 @@ static void on_show(uint8_t* part) {
 		AcquireSRWLockExclusive(&hidden_lock);
 		for (int i = 0; i < hidden_count; i++) {
 			if (hidden[i].around != of) continue;
-			if (hidden[i].name == name) { is_off = 1; how = hidden[i].how; if (how != '-') touch(part, &hidden[i]); }
+			if (hidden[i].how == '*') {
+				int j = 0;
+				while (j < MOST_RINGED && ringed[j].part != part) j++;
+				if (j == MOST_RINGED) j = next_ringed++ % MOST_RINGED;
+				ringed[j].part = part; ringed[j].type = *(void**)part; ringed[j].name = name; ringed[j].around = of;
+				continue;
+			}
+			if (hidden[i].name == name) {
+				is_off = 1;
+				how = hidden[i].how;
+				if (how != '-') touch(part, &hidden[i], 0);
+				if (how == '+') { spoken.type = *(void**)part; spoken.name = name; spoken.part = part; }
+			}
 
 			else if (!hidden[i].how) for (uint32_t j = 0; parts && j < many; j++) {
-				if (parts[j] && !parts[j][PART_WANTED] && *(uint32_t*)(parts[j] + PART_NAME) == hidden[i].name) touch(parts[j], &hidden[i]);
+				if (parts[j] && !parts[j][PART_WANTED] && *(uint32_t*)(parts[j] + PART_NAME) == hidden[i].name) touch(parts[j], &hidden[i], 0);
 			}
 		}
 		ReleaseSRWLockExclusive(&hidden_lock);
 	}
-	if (is_off && how != '~') {
+	if (is_off && !is_clear(how)) {
 		if (!how) part[PART_WANTED] = 0;
 		return;
 	}
@@ -988,40 +1170,79 @@ static int on_tab(int count, void* tabs, uint8_t* tab) {
 	return place;
 }
 
+static void allow_scripts(const char* from) {
+	static char before[256], now_allowed[MOST_ALLOWED * 9 + 1];
+	char list[sizeof now_allowed] = { 0 }, all[sizeof before + sizeof now_allowed];
+	uint32_t code;
+	int count = 0;
+	for (from = strpbrk(from, "|,"); from && count < MOST_ALLOWED; from = strpbrk(from + 1, "|,")) {
+		if (sscanf(from + 1, "%8x", &code) == 1) snprintf(list + strlen(list), sizeof list - strlen(list), "%s%08x", count++ ? "," : "", code);
+	}
+	if (!strcmp(list, now_allowed)) return;
+	if (!now_allowed[0]) {
+		DWORD length = GetEnvironmentVariableA(ALLOW_NAME, before, sizeof before);
+		if (length >= sizeof before) return;
+		if (!length) before[0] = 0;
+	}
+	strcpy(now_allowed, list);
+	snprintf(all, sizeof all, "%s%s%s", before, before[0] && list[0] ? "," : "", list);
+	SetEnvironmentVariableA(ALLOW_NAME, all[0] ? all : NULL);
+	char line[200];
+	snprintf(line, sizeof line, "scripts of the game that may start: %s", list[0] ? list : "none of ours any more");
+	say(line);
+}
+
 static void find_labels(void) {
 	char text[sizeof MORE_MARK];
 	const char* had = label;
 	const char* had_more = more_label;
 	const char* had_mods = mods_label;
 	const char* had_menu = menu_label;
+	const char* had_words = words_label;
+	const char* had_games = games_label;
 	HANDLE self = GetCurrentProcess();
 	void* key = base + TEXT_LOCK;
 	((void (*)(void*))(base + LOCK))(key);
 	int is_new = 0;
-	uint32_t asks = 0, hides = 0;
+	uint32_t asks = 0, hides = 0, hides_more = 0, allows = 0;
 	for (uint32_t i = 0; i < LABELS; i++) {
 		uint8_t* words = find_words(i);
 		if (!words || !read_at(self, words, text, sizeof text)) continue;
 		if (memcmp(text, PRESS_MARK, sizeof PRESS_MARK - 1) == 0) asks = i + 1;
 		if (memcmp(text, HIDE_MARK, sizeof HIDE_MARK - 1) == 0) hides = i + 1;
+		if (memcmp(text, HIDE_MORE_MARK, sizeof HIDE_MORE_MARK - 1) == 0) hides_more = i + 1;
+		if (memcmp(text, ALLOW_MARK, sizeof ALLOW_MARK - 1) == 0) allows = i + 1;
 		int is_ours_too = is_new_label(text, MODS_MARK, sizeof MODS_MARK - 1, had_mods, words);
 		int is_more = is_new_label(text, MORE_MARK, sizeof MORE_MARK - 1, had_more, words);
 		int is_menu = is_new_label(text, MENU_MARK, sizeof MENU_MARK - 1, had_menu, words);
-		if (!is_ours_too && !is_more && !is_menu && !is_new_label(text, MARK, sizeof MARK - 1, had, words)) continue;
+		int is_words = is_new_label(text, WORDS_MARK, sizeof WORDS_MARK - 1, had_words, words);
+		int is_games = is_new_label(text, GAMES_MARK, sizeof GAMES_MARK - 1, had_games, words);
+		if (!is_ours_too && !is_more && !is_menu && !is_words && !is_games && !is_new_label(text, MARK, sizeof MARK - 1, had, words)) continue;
 		size_t room = room_of(words);
 		if (!room) continue;
 		if (is_ours_too) { mods_room = room; mods_label = (char*)words; continue; }
 		if (is_menu) { menu_room = room; menu_label = (char*)words; continue; }
+		if (is_words) { words_room = room; words_label = (char*)words; continue; }
+		if (is_games) { games_room = room; games_label = (char*)words; continue; }
 		if (is_more) { more_room = room; more_label = (char*)words; continue; }
 		label_room = room;
 		label = (char*)words;
 		is_new = 1;
 	}
-	char list[256] = { 0 };
-	uint8_t* from = hides ? find_words(hides - 1) : NULL;
-	for (size_t i = 0; from && i < sizeof list - 1 && read_at(self, from + i, list + i, 1) && list[i]; i++);
+	char list[512] = { 0 };
+	const uint32_t both[2] = { hides, hides_more };
+	for (size_t i = 0, end = 0; i < 2; i++) {
+		uint8_t* from = both[i] ? find_words(both[i] - 1) : NULL;
+		size_t start = end;
+		for (; from && end < start + 255 && read_at(self, from + end - start, list + end, 1) && list[end]; end++);
+		list[end] = 0;
+	}
+	char scripts[256] = { 0 };
+	uint8_t* wanted = allows ? find_words(allows - 1) : NULL;
+	for (size_t i = 0; wanted && i < sizeof scripts - 1 && read_at(self, wanted + i, scripts + i, 1) && scripts[i]; i++);
 	((void (*)(void*))(base + UNLOCK))(key);
-	hear_hidden(is_away() ? "" : list);
+	hear_hidden(is_away() && !is_halted ? "" : list);
+	allow_scripts(is_away() && !is_halted ? "" : scripts);
 	give_back();
 	if (asks != press_label) { press_label = asks; press_heard = 0; }
 	if (is_new) say("the resource's label was found: telling it what the game shows");
@@ -1051,7 +1272,7 @@ static void hear_held(const char* from) {
 
 static void hear(void) {
 	char text[256] = { 0 };
-	if (!press_label) return;
+	if (!press_label) { is_halted = 0; return; }
 	void* key = base + TEXT_LOCK;
 	((void (*)(void*))(base + LOCK))(key);
 	uint8_t* words = find_words(press_label - 1);
@@ -1061,7 +1282,8 @@ static void hear(void) {
 	int got = sscanf(text, PRESS_MARK "%6u|%1u|", &number, &ours);
 	if (got < 2) number = press_number, ours = 0;
 	InterlockedExchange(&is_gone, got == 2 && strstr(text, GONE_MARK) != NULL);
-	if (is_gone) quiet = QUIET_FOR;
+	is_halted = got == 2 && !is_gone && number;
+	if (is_gone || (got == 2 && !number)) quiet = QUIET_FOR;
 	else if (got == 2 && number != last_number) quiet = 0;
 	if (got == 2) last_number = number;
 	if (is_away()) ours = 0;
@@ -1088,13 +1310,6 @@ static void hear(void) {
 		say(text);
 		lines++;
 	}
-}
-
-static int is_pool(uint8_t* about) {
-	uint8_t* pool;
-	HANDLE self = GetCurrentProcess();
-	return read_at(self, base + BLIPS, &pool, 8) && pool && read_at(self, pool, about, 0x38) && *(uint8_t**)about && *(uint8_t**)(about + 0x28)
-		&& *(uint32_t*)(about + 8) == BLIP_SIZE && *(uint32_t*)(about + 0xC) < 0x10000;
 }
 
 static int read_reach(uint32_t change, float* reach) {
@@ -1229,26 +1444,31 @@ static int look_at(Prompt* one, int* usable, float* alpha, char* words) {
 		if (!read_at(self, hold, press, sizeof press)) return 0;
 		uint8_t* type = *(uint8_t**)press;
 		kind = type == base + HOLD_KIND || type == base + HOLD_KIND_2 ? 1 : type == base + WHILE_KIND ? 3 : 2;
-		if (kind == 2 && !in_corner) return 0;
 		int on;
 		uint8_t* flags;
+		if (kind == 2 && !in_corner) {
+			if (!is_repeated(about)) return 0;
+			if (find_command(command_of(about), &on, &flags)) kind = 5;
+		}
 		if (kind == 3 && !find_command(command_of(about), &on, &flags)) kind = 2;
 		if (kind == 1) ms = *(uint32_t*)(press + HOLD_MS);
 	}
 	memcpy(one->at, at, sizeof one->at);
-	char both = two_ways(about);
-	if (both && in_corner) kind = 2;
-	one->button = both ? both : button_of(command_of(about));
+	char buttons[5];
+	buttons_of(about, buttons);
+	if (in_corner && (buttons[1] || two_ways(about))) kind = 2;
+	one->button = buttons[0];
+	memcpy(one->more, in_corner ? buttons + 1 : "\0\0\0", 4);
 	one->kind = kind;
 	one->ms = ms > 60000 ? 0 : ms;
 	one->has_place = 1;
 	one->in_corner = in_corner;
-	read_words(about + PROMPT_WORDS, words);
+	read_words(about + PROMPT_WORDS, words, in_corner);
 	Lens* lens = in_corner || !*(uint32_t*)(about + PROMPT_ICON) ? NULL : find_lens(one->blip, at);
 	if (lens) {
-		char own[MOST_WORDS + 2];
-		strcpy(own, words);
-		snprintf(words, MOST_WORDS + 6, own[0] ? "#1 %s" : "#1", own);
+		char own[WITH_SIGNS];
+		strcpy(own, words[0] == '#' && words[1] == '2' ? words + (words[2] ? 3 : 2) : words);
+		snprintf(words, WITH_SIGNS, own[0] ? "#1 %s" : "#1", own);
 		lens->is_beside = 1;
 	}
 	*usable = about[PROMPT_FLAGS] & 1;
@@ -1257,13 +1477,14 @@ static int look_at(Prompt* one, int* usable, float* alpha, char* words) {
 }
 
 static size_t describe(Prompt* one, char* into, size_t room) {
-	char words[MOST_WORDS + 6] = { 0 };
+	char words[WITH_SIGNS + 3] = { 0 };
 	int usable = 1;
 	float alpha = 1;
 	if (!look_at(one, &usable, &alpha, words) && !(one->full && one->has_place)) return 0;
 	char place[40] = "-";
+	if (one->where == IN_FOCUS) place[0] = '=';
 	if (!one->in_corner) snprintf(place, sizeof place, "%ld,%ld,%ld", whole(1000 * one->at[0]), whole(1000 * one->at[1]), whole(1000 * one->at[2]));
-	int wrote = snprintf(into, room, "|%08x,%s,%d%.1s,%u,%ld,%d,%ld%s%s", one->code, place, one->kind, one->button ? &one->button : "", one->ms, one->full ? 1000 : whole(one->progress * 1000), usable, whole(alpha * 100), words[0] ? "," : "", words);
+	int wrote = snprintf(into, room, "|%08x,%s,%d%.1s%.3s,%u,%ld,%d,%ld%s%s", one->code, place, one->kind, one->button ? &one->button : "", one->more, one->ms, one->full ? 1000 : whole(one->progress * 1000), usable, whole(alpha * 100), words[0] ? "," : "", words);
 	return wrote > 0 && (size_t)wrote < room ? (size_t)wrote : 0;
 }
 
@@ -1285,6 +1506,23 @@ static void write_page(Page* one, char* into) {
 	memcpy(into, one->text, one->used + 1);
 }
 
+typedef struct { int order, next, which; } Listed;
+static int add_listed(Listed* listed, int count, int order, int next, int which) {
+	int at = count;
+	while (at && (listed[at - 1].order < order || (listed[at - 1].order == order && listed[at - 1].next < next))) { listed[at] = listed[at - 1]; at--; }
+	listed[at] = (Listed){ order, next, which };
+	return count + 1;
+}
+
+static int is_side_by_side(void) {
+	HANDLE self = GetCurrentProcess();
+	uint8_t *screen, *asks;
+	uint16_t asked;
+	uint32_t way;
+	return read_at(self, base + HINTS, &screen, 8) && screen && read_at(self, screen + HINTS_ASKED, &asked, 2) && asked && read_at(self, screen + HINTS_ASKS, &asks, 8)
+		&& read_at(self, asks + 8 * (size_t)asked - 4, &way, 4) && way == SIDE_BY_SIDE;
+}
+
 static void tell(void) {
 	static Page pages[2];
 	static char entry[256], line[200];
@@ -1303,7 +1541,7 @@ static void tell(void) {
 			if (one->full) one->full--;
 		}
 		if (!is_shown) one->is_told = 0;
-		if (is_shown && one->code == CLOSE_LOOK) close = 1;
+		if (is_shown && one->code == CLOSE_LOOK) close |= BY_MOVE;
 		if (is_shown != one->was_shown && changes < MOST_TOLD) {
 			one->was_shown = is_shown;
 			changed[changes++] = *one;
@@ -1311,24 +1549,56 @@ static void tell(void) {
 		}
 	}
 	Row now_rows[MOST_ROWS];
+	char now_name[sizeof name_words];
+	memcpy(now_name, name_words, sizeof now_name);
 	int rows_now = rows_count;
 	memcpy(now_rows, rows, sizeof rows);
 	ReleaseSRWLockExclusive(&lock);
+	for (int i = 0; i < rows_now; i++) if (now_rows[i].button == SCROLLS) close |= BY_WHEEL;
 	look_close(close);
 	told = told % 999999 + 1;
 	pages[0].room = label_room - 8;
 	pages[0].used = (size_t)snprintf(pages[0].text, sizeof pages[0].text, MARK "%06u|" VERSION, told);
 	pages[1].room = more_label ? more_room - 8 : 0;
 	pages[1].used = (size_t)snprintf(pages[1].text, sizeof pages[1].text, MORE_MARK "%06u", told);
-	for (int i = 0; i < count; i++) is_told[i] = add_entry(pages, entry, describe(&now_shown[i], entry, sizeof entry));
+	if (count + rows_now && is_side_by_side()) add_entry(pages, "|across", 7);
 
-	for (int i = 0; i < rows_now; i++) {
+	Listed listed[MOST_TOLD + MOST_ROWS];
+	int in_list = 0;
+	for (int i = 0; i < count; i++) {
+		if (now_shown[i].in_list) in_list = add_listed(listed, in_list, now_shown[i].where == IN_FOCUS ? INT_MIN : now_shown[i].order, now_shown[i].next, i);
+		else is_told[i] = add_entry(pages, entry, describe(&now_shown[i], entry, sizeof entry));
+	}
+	for (int i = 0; i < rows_now; i++) in_list = add_listed(listed, in_list, now_rows[i].order, now_rows[i].next, MOST_TOLD + i);
+	size_t first_room = pages[0].room, second_used = pages[1].used;
+	for (int n = 0; n < in_list; n++) {
+		int i = listed[n].which;
+		if (pages[1].used != second_used) pages[0].room = 0;
+		if (i < MOST_TOLD) {
+			is_told[i] = add_entry(pages, entry, describe(&now_shown[i], entry, sizeof entry));
+			continue;
+		}
+
+		i -= MOST_TOLD;
 		Row* one = &now_rows[i];
 		uint32_t same = 0;
 		for (int k = 0; k < i; k++) same += now_rows[k].command == one->command;
 		size_t length = (size_t)snprintf(entry, sizeof entry, "|%08x,-,4%.1s,0,0,1,100%s%s", ROW_CODE | same << 16 | one->command, one->button ? &one->button : "", one->words[0] ? "," : "", one->words);
 		add_entry(pages, entry, length);
 	}
+
+	if (now_name[0]) {
+		static char last_name[sizeof name_words];
+		if (strcmp(now_name, last_name) && lines < MOST_LINES) {
+			snprintf(line, sizeof line, "the name of the focus is [%s]", now_name);
+			say(line);
+			lines++;
+		}
+		strcpy(last_name, now_name);
+		if (pages[1].used != second_used) pages[0].room = 0;
+		add_entry(pages, entry, (size_t)snprintf(entry, sizeof entry, "|%08x,=,6,0,-1000,1,100,%s", NAME_CODE, now_name));
+	}
+	pages[0].room = first_room;
 
 	Lens* far_ones[MOST_FAR];
 	int far_count = pick_far(far_ones);
@@ -1345,6 +1615,7 @@ static void tell(void) {
 		memcpy(one->at, now_shown[i].at, sizeof one->at);
 		one->kind = now_shown[i].kind;
 		one->button = now_shown[i].button;
+		memcpy(one->more, now_shown[i].more, sizeof one->more);
 		one->ms = now_shown[i].ms;
 		one->has_place = now_shown[i].has_place;
 		one->in_corner = now_shown[i].in_corner;
@@ -1373,7 +1644,7 @@ static void tell_rows(void) {
 	ReleaseSRWLockExclusive(&lock);
 	if (count == 0 && lines < MOST_LINES) { say("no more rows"); lines++; }
 	for (int i = 0; i < count && lines < MOST_LINES; i++, lines++) {
-		snprintf(text, sizeof text, "row %d of %d [%s] command %u, button %.1s, odd %08x", i + 1, count, now_there[i].words, now_there[i].command, now_there[i].button ? &now_there[i].button : "-", now_there[i].odd);
+		snprintf(text, sizeof text, "row %d of %d [%s] command %u, button %.1s (%x), odd %08x", i + 1, count, now_there[i].words, now_there[i].command, now_there[i].button ? &now_there[i].button : "-", now_there[i].from, now_there[i].odd);
 		say(text);
 	}
 }
@@ -1402,7 +1673,8 @@ static int read_line(const uint8_t* from, char* into) {
 		if (!read_at(GetCurrentProcess(), from + length, all + length, part)) return 0;
 		length += part;
 	}
-	strip_words(all, (int)strlen(all), into);
+	strip_words(all, (int)strlen(all), into, 0);
+	if (into[0]) add_sign(all, into);
 	return 1;
 }
 
@@ -1429,7 +1701,7 @@ static void tell_menu(void) {
 	static uint8_t menu[MENU_SIZE];
 	static Choice found[MOST_CHOICES];
 	static int missed;
-	char text[300], entry[MOST_WORDS + 16], line[160];
+	char text[300], entry[WITH_SIGNS + 16], line[200];
 	int count = read_menu(menu, found);
 
 	if (!count && menu_was_open && menu_panel && menu[MENU_SHOWN] == 1 && missed++ < 10) return;
@@ -1578,19 +1850,190 @@ static void tell_mods(void) {
 }
 
 static void turn_off(void) {
-	say("the resource is gone: off, all is the game's");
+	say(is_halted ? "the resource is halted: only what it hides stays" : "the resource is gone: off, all is the game's");
 	AcquireSRWLockExclusive(&lock);
 	is_ours = 0;
 	for (int i = 0; i < MOST_HELD; i++) held[i].on = 0;
 	for (int i = 0; i < MOST_PROMPTS; i++) prompts[i].is_told = 0;
 	rows_count = next_count = rows_changed = 0;
+	name_words[0] = next_name[0] = 0;
 	ReleaseSRWLockExclusive(&lock);
-	hear_hidden("");
-	give_back();
+	if (!is_halted) { hear_hidden(""); give_back(); allow_scripts(""); }
 	give_menu_back();
 	menu_was_open = choices_count = 0;
 	look_at_lenses(0);
 	look_close(0);
+}
+
+#define PART_WORDS 0x1B0
+#define MOST_IN_PART 32
+#define DEEPEST 6
+#define WORDS_EVERY 100
+
+static int is_text(const char* words) {
+	int length = 0;
+	while (words[length]) if ((uint8_t)words[length++] < ' ') return 0;
+	return length > 0 && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, words, -1, NULL, 0) > 0;
+}
+
+static void add_words(const uint8_t* part, char* row, size_t size, int deep) {
+	uint8_t about[PART_WORDS + 8], *in[MOST_IN_PART];
+	if (!read_at(GetCurrentProcess(), part, about, sizeof about) || !about[PART_WANTED]) return;
+	uint32_t many = *(uint32_t*)(about + PART_COUNT);
+	if (!many) {
+		char from[MOST_WORDS + 1] = { 0 }, words[MOST_WORDS + 2];
+		uint8_t* at = *(uint8_t**)(about + PART_WORDS);
+		if ((uintptr_t)at < 0x10000 || !read_at(GetCurrentProcess(), at, from, MOST_WORDS) || !is_text(from)) return;
+		strip_words(from, MOST_WORDS, words, 0);
+		for (char* letter = words; *letter; letter++) if (*letter == '=') *letter = ' ';
+		size_t used = strlen(row);
+		if (words[0] && used + strlen(words) + 2 < size) snprintf(row + used, size - used, "%s%s", !used ? "" : strchr(row, '=') ? " " : "=", words);
+		return;
+	}
+	if (deep == DEEPEST || !about[PART_SEEN]) return;
+	if (many > MOST_IN_PART) many = MOST_IN_PART;
+	if (!read_at(GetCurrentProcess(), *(uint8_t**)(about + PART_PARTS), in, many * sizeof *in)) return;
+	for (uint32_t i = 0; i < many; i++) if (in[i]) add_words(in[i], row, size, deep + 1);
+}
+
+static void read_spoken(char* text, size_t size) {
+	uint8_t about[PART_PARTS + 8], *in[MOST_IN_PART];
+	AcquireSRWLockShared(&hidden_lock);
+	uint8_t* part = spoken.part;
+	void* type = spoken.type;
+	uint32_t name = spoken.name;
+	ReleaseSRWLockShared(&hidden_lock);
+	strcpy_s(text, size, "|");
+	if (!part || !read_at(GetCurrentProcess(), part, about, sizeof about)) return;
+	if (*(void**)about != type || *(uint32_t*)(about + PART_NAME) != name || !about[PART_WANTED] || !about[PART_SEEN]) return;
+	uint32_t many = *(uint32_t*)(about + PART_COUNT);
+	if (!many) return;
+	if (many > MOST_IN_PART) many = MOST_IN_PART;
+	if (!read_at(GetCurrentProcess(), *(uint8_t**)(about + PART_PARTS), in, many * sizeof *in)) return;
+	for (uint32_t i = 0; i < many; i++) {
+		char row[2 * MOST_WORDS] = { 0 };
+		if (in[i]) add_words(in[i], row, sizeof row, 0);
+		size_t used = strlen(text);
+		if (row[0] && used + strlen(row) + 2 < size) snprintf(text + used, size - used, "%s|", row);
+	}
+}
+
+#define MOST_DRAWINGS 32
+static int find_drawings(const uint8_t* part, uint8_t** into, int count, int deep) {
+	uint8_t about[PART_PARTS + 8], *in[MOST_IN_PART];
+	if (!read_at(GetCurrentProcess(), part, about, sizeof about) || !about[PART_SEEN]) return count;
+	int is_box = !deep;
+	for (int i = 0; i < 3; i++) is_box |= *(uint8_t**)about == base + BOX_KINDS[i];
+	if (!is_box) {
+		if (count < MOST_DRAWINGS) into[count++] = (uint8_t*)part;
+		return count;
+	}
+	uint32_t many = *(uint32_t*)(about + PART_COUNT);
+	if (!many || deep > DEEPEST) return count;
+	if (many > MOST_IN_PART) many = MOST_IN_PART;
+	if (!read_at(GetCurrentProcess(), *(uint8_t**)(about + PART_PARTS), in, many * sizeof *in)) return count;
+	for (uint32_t i = 0; i < many; i++) if (in[i]) count = find_drawings(in[i], into, count, deep + 1);
+	return count;
+}
+
+static void hide_drawings(void) {
+	uint8_t about[PART_PARTS + 8], around[PART_NAME + 4], *found[MOST_DRAWINGS];
+	int count = 0;
+	AcquireSRWLockExclusive(&hidden_lock);
+	if (spoken.part && read_at(GetCurrentProcess(), spoken.part, about, sizeof about) && *(void**)about == spoken.type && *(uint32_t*)(about + PART_NAME) == spoken.name
+		&& read_at(GetCurrentProcess(), *(uint8_t**)(about + PART_PARENT), around, sizeof around)) {
+		Hidden as = { *(uint32_t*)(around + PART_NAME), spoken.name, '+' };
+		if (is_hidden(&as)) count = find_drawings(spoken.part, found, 0, 0);
+		for (int i = 0; i < count; i++) touch(found[i], &as, 1);
+	}
+	ReleaseSRWLockExclusive(&hidden_lock);
+	for (int i = 0; i < count; i++) set_seen(found[i], 0);
+}
+
+static void tell_spoken(void) {
+	static char body[200] = "|";
+	static ULONGLONG next;
+	char text[256];
+	if (!words_label) return;
+	hide_drawings();
+	if (GetTickCount64() >= next) {
+		next = GetTickCount64() + WORDS_EVERY;
+		read_spoken(body, sizeof body);
+	}
+	int used = snprintf(text, sizeof text, WORDS_MARK "%06u%s%06u", told, body, told);
+	if (used > 0 && (size_t)used < words_room) memcpy(words_label, text, (size_t)used + 1);
+}
+
+#define RING 0xe4ab8057
+#define RING_AT 0x120
+#define RING_NUMBERS 0xB8
+#define NUMBER_AT 0x30
+#define MOST_NUMBERS 20
+static const uint8_t TOLD[] = { 0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18 };
+#define WHOLE_NUMBERS (1u << 0 | 1u << 1 | 1u << 2 | 1u << 5 | 1u << 6 | 1u << 10 | 1u << 18)
+
+static int is_fair(float number) { return number > -1e5f && number < 1e5f; }
+
+static uint8_t* read_ring(const uint8_t* about, float* at, char* text, size_t size) {
+	uint8_t inside[RING_AT + 0x40], *in[MOST_IN_PART], *numbers[MOST_NUMBERS];
+	uint32_t many = *(uint32_t*)(about + PART_COUNT);
+	uint8_t* found = NULL;
+	if (many > MOST_IN_PART) many = MOST_IN_PART;
+	if (!many || !read_at(GetCurrentProcess(), *(uint8_t**)(about + PART_PARTS), in, many * sizeof *in)) return NULL;
+	for (uint32_t i = 0; i < many && !found; i++) {
+		if (in[i] && read_at(GetCurrentProcess(), in[i], inside, sizeof inside) && *(uint32_t*)(inside + PART_NAME) == RING) found = in[i];
+	}
+	if (!found || !read_at(GetCurrentProcess(), *(uint8_t**)(inside + RING_NUMBERS), numbers, sizeof numbers)) return NULL;
+	memcpy(at, inside + RING_AT, 2 * sizeof *at);
+	if (!is_fair(at[0]) || !is_fair(at[1])) return NULL;
+	size_t used = 0;
+	for (int i = 0; i < (int)sizeof TOLD; i++) {
+		union { uint32_t whole; float part; } number;
+		if (!numbers[TOLD[i]] || !read_at(GetCurrentProcess(), numbers[TOLD[i]] + NUMBER_AT, &number, sizeof number)) return NULL;
+		int is_whole = WHOLE_NUMBERS >> TOLD[i] & 1;
+		if (is_whole ? number.whole > 0xffff : !is_fair(number.part)) return NULL;
+		int added = is_whole ? snprintf(text + used, size - used, ",%u", number.whole) : snprintf(text + used, size - used, ",%.3g", number.part);
+		if (added < 0 || (size_t)added >= size - used) return NULL;
+		used += (size_t)added;
+	}
+	return found;
+}
+
+static void tell_games(void) {
+	static int were;
+	uint8_t* drawn[MOST_GAMES];
+	char body[256] = "|", text[256], said[MOST_GAMES][160];
+	uint32_t names[MOST_GAMES];
+	float at[MOST_GAMES][2], first[2] = { 0 }, now[2] = { 0 };
+	int count = 0;
+	if (!games_label) return;
+	AcquireSRWLockExclusive(&hidden_lock);
+	for (int i = 0; i < MOST_RINGED && count < MOST_GAMES; i++) {
+		uint8_t about[PART_PARTS + 8], around[RING_AT + 8];
+		Hidden as = { ringed[i].around, ringed[i].name, '*' };
+		if (!ringed[i].part || !is_hidden(&as)) continue;
+		if (!read_at(GetCurrentProcess(), ringed[i].part, about, sizeof about) || *(void**)about != ringed[i].type || *(uint32_t*)(about + PART_NAME) != ringed[i].name) { ringed[i].part = NULL; continue; }
+		if (!about[PART_WANTED] || !about[PART_SEEN] || !(drawn[count] = read_ring(about, at[count], said[count], sizeof said[count]))) continue;
+
+		if (!read_at(GetCurrentProcess(), *(uint8_t**)(about + PART_PARENT), around, sizeof around)) continue;
+		memcpy(now, around + RING_AT, sizeof now);
+		if (!is_fair(now[0]) || !is_fair(now[1])) continue;
+		if (!count || at[count][0] < first[0]) memcpy(first, at[count], sizeof first);
+		names[count] = ringed[i].name;
+		touch(drawn[count++], &as, 1);
+	}
+	ReleaseSRWLockExclusive(&hidden_lock);
+	for (int i = 0; i < count; i++) if (drawn[i][PART_SEEN]) set_seen(drawn[i], 0);
+	for (int i = 0; i < count; i++) {
+		size_t length = strlen(body);
+		snprintf(body + length, sizeof body - length, "%08x,%.0f,%.0f%s|", names[i], now[0] + at[i][0] - first[0], now[1] + at[i][1] - first[1], said[i]);
+	}
+	if (!count && !were) return;
+	were = count;
+	static uint32_t games_told;
+	games_told = (games_told + 1) % 1000000;
+	int used = snprintf(text, sizeof text, GAMES_MARK "%06u%s%06u", games_told, body, games_told);
+	if (used > 0 && (size_t)used < games_room) memcpy(games_label, text, (size_t)used + 1);
 }
 
 static void tick(void* with) {
@@ -1607,13 +2050,18 @@ static void tick(void* with) {
 	before = now;
 	hear();
 	if (is_away()) {
-		if (InterlockedExchange(&is_on, 0)) turn_off();
+		static int was_halted;
+
+		if (InterlockedExchange(&is_on, 0) || (was_halted && !is_halted)) turn_off();
+		was_halted = is_halted;
 		return;
 	}
 	if (!InterlockedExchange(&is_on, 1)) say("the resource is there: on");
 	look_at_lenses(1);
 	if (label) tell();
 	tell_menu();
+	tell_spoken();
+	tell_games();
 	tell_rows();
 	if (mods_label && now >= next_mod) {
 		next_mod = now + MODS_EVERY;
@@ -1672,6 +2120,7 @@ static void unload(void* with) {
 	else say("a call of the game was changed by someone else, left alone");
 	give_menu_back();
 	hear_hidden("");
+	allow_scripts("");
 	give_back();
 	AcquireSRWLockExclusive(&lock);
 	is_ours = 0;
@@ -1689,6 +2138,14 @@ static void unload(void* with) {
 	if (menu_label) {
 		memset(menu_label + sizeof MENU_MARK - 1, ' ', menu_room - (sizeof MENU_MARK - 1));
 		menu_label = NULL;
+	}
+	if (words_label) {
+		memset(words_label + sizeof WORDS_MARK - 1, ' ', words_room - (sizeof WORDS_MARK - 1));
+		words_label = NULL;
+	}
+	if (games_label) {
+		memset(games_label + sizeof GAMES_MARK - 1, ' ', games_room - (sizeof GAMES_MARK - 1));
+		games_label = NULL;
 	}
 	if (mods_label) {
 		memset(mods_label + sizeof MODS_MARK - 1, ' ', mods_room - (sizeof MODS_MARK - 1));
@@ -1741,7 +2198,7 @@ __declspec(dllexport) void larp_mod_main(const Host* given) {
 	FlushInstructionCache(GetCurrentProcess(), got, 0x1000);
 	memset(prompts, 0, sizeof prompts);
 	memset(lenses, 0, sizeof lenses);
-	rows_count = next_count = is_map = 0;
+	rows_count = next_count = 0;
 	next_look = 0;
 	press_label = 0;
 	press_heard = 0;
