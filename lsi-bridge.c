@@ -19,7 +19,7 @@ typedef struct {
 
 #define NAME "lsi-bridge"
 
-#define VERSION "1.1.0"
+#define VERSION "1.2.0"
 
 #define GAME_STAMP 1794606036u
 #define GAME_IMAGE 184995840u
@@ -76,16 +76,27 @@ typedef struct {
 #define FADE_IS_OVER 0x45B8BCC7u
 #define FADE_IS_IN 0x188
 #define SET_ALPHA 0x194F690u
+#define SHOW_PART 0x66A2E0u
+#define FIND_TAB 0x5918F0u
+#define TAB_BAR 0x1C8
+#define BAR_FIRST 0x338
+#define BAR_NOW 0x33C
 #define PART_PARENT 0x70
+#define PART_NAME 0x134
+#define PART_WANTED 0x154
 #define PART_ALPHA 0x157
+#define PART_COUNT 0x16C
+#define PART_PARTS 0x170
 #define A_PANEL 0x3600e583u
 #define A_CANVAS 0xd22f2fa3u
 #define A_SCROLLER 0x45cba9cbu
 #define A_STACK 0xeee92d9fu
 
-enum { ON_ACTION, ON_WORLD, ON_LIST, ON_OLD_LIST, ON_MAKE, ON_FOCUS_LIST, ON_FOCUS_WORLD, ON_FOCUS_MAKE, ON_END, ON_TAP, ON_HOLD, ON_BUTTONS, ON_ROWS_END, ON_VIEW, ON_MENU, CALLS };
-static const uint32_t CALL_AT[CALLS] = { 0x504791, 0x6FC1A1, 0x6FC1BF, 0x6FB31E, 0x6FC214, 0x6FBEE0, 0x6FBECC, 0x6FBF33, 0x6FAE80, 0x42CE23, 0x42CE64, 0x226128C, 0xCABDE9, 0x7A4689, 0x2329EC4 };
-static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LIST, DRAW_IN_LIST, MAKE_IN_WORLD, DRAW_IN_LIST, DRAW_FOCUS_WORLD, MAKE_FOCUS_WORLD, DRAW_FOCUS, RUN_PRESS, RUN_PRESS, DRAW_IN_LIST, END_ROWS, TURN_VIEW, SAY_WHAT };
+enum { ON_ACTION, ON_WORLD, ON_LIST, ON_OLD_LIST, ON_MAKE, ON_FOCUS_LIST, ON_FOCUS_WORLD, ON_FOCUS_MAKE, ON_END, ON_TAP, ON_HOLD, ON_BUTTONS, ON_ROWS_END, ON_VIEW, ON_MENU, ON_SHOW, ON_SHOW_NEW, ON_SHOW_JUMP, ON_TAB, CALLS };
+static const uint32_t CALL_AT[CALLS] = { 0x504791, 0x6FC1A1, 0x6FC1BF, 0x6FB31E, 0x6FC214, 0x6FBEE0, 0x6FBECC, 0x6FBF33, 0x6FAE80, 0x42CE23, 0x42CE64, 0x226128C, 0xCABDE9, 0x7A4689, 0x2329EC4, 0x66A9D0, 0x1CC01C9, 0x669EE1, 0x2A2F963 };
+
+static uint8_t call_start(int which) { return which == ON_SHOW_JUMP ? 0x85 : 0xe8; }
+static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LIST, DRAW_IN_LIST, MAKE_IN_WORLD, DRAW_IN_LIST, DRAW_FOCUS_WORLD, MAKE_FOCUS_WORLD, DRAW_FOCUS, RUN_PRESS, RUN_PRESS, DRAW_IN_LIST, END_ROWS, TURN_VIEW, SAY_WHAT, SHOW_PART, SHOW_PART, SHOW_PART, FIND_TAB };
 
 #define ACTION_CODE 0x24
 #define WANT_VISIBLE 0xAF
@@ -157,6 +168,7 @@ static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LI
 #define MORE_MARK "lsi_prompts2 "
 
 #define PRESS_MARK "lsi_press "
+#define HIDE_MARK "lsi_hide "
 
 #define GONE_MARK "|0|off"
 
@@ -252,6 +264,12 @@ static ULONGLONG next_mod;
 static char* menu_label;
 static size_t menu_room;
 static volatile LONG is_gone;
+
+#define QUIET_FOR 1500
+static int quiet = QUIET_FOR;
+static uint32_t last_number = ~0u;
+static int is_away(void) { return quiet >= QUIET_FOR; }
+static volatile LONG is_on;
 static uint8_t* volatile menu_panel;
 static uint8_t menu_alpha;
 static uint8_t* menu_type;
@@ -321,7 +339,7 @@ static int is_known_game(HANDLE process, const uint8_t* at) {
 	for (int i = 0; i < CALLS; i++) {
 		uint8_t call[5];
 		int32_t to = (int32_t)(CALL_TO[i] - CALL_AT[i] - 5);
-		if (!read_at(process, at + CALL_AT[i], call, 5) || call[0] != 0xe8 || memcmp(call + 1, &to, 4) != 0) return 0;
+		if (!read_at(process, at + CALL_AT[i], call, 5) || call[0] != call_start(i) || memcmp(call + 1, &to, 4) != 0) return 0;
 	}
 	uint8_t* fades[2];
 	return read_at(process, at + FADE_SLOTS, fades, sizeof fades) && fades[0] == at + FADE && fades[1] == at + FADED;
@@ -440,7 +458,7 @@ static int take(uint8_t* prompt, const uint8_t* drawn, int shown, int where, int
 		if (one->progress >= FULL) one->full = FULL_FOR;
 	}
 	ReleaseSRWLockExclusive(&lock);
-	return ours;
+	return ours && is_on;
 }
 
 static void on_world(uint8_t* prompt, uint8_t* drawn, uint8_t shown) {
@@ -590,8 +608,8 @@ static uint8_t* stands_for(uint8_t* focus) { return *(uint8_t**)(focus + FOCUS_P
 
 static void on_focus_list(void* screen, uint8_t shown, uint8_t* drawn, uint8_t remove, uint8_t* focus) {
 
-	if (!stands_for(focus)) return;
-	if (take(stands_for(focus), drawn, shown, IN_FOCUS, 0)) return;
+	if (!stands_for(focus) && is_on) return;
+	if (stands_for(focus) && take(stands_for(focus), drawn, shown, IN_FOCUS, 0)) return;
 	((void (*)(void*, uint8_t, void*, uint8_t))(base + DRAW_IN_LIST))(screen, shown, drawn, remove);
 }
 
@@ -743,7 +761,7 @@ static void on_buttons(void* screen, uint8_t shown, uint8_t* drawn, uint8_t remo
 		uint32_t button = is_known ? *(uint32_t*)(command + COMMAND_BUTTON) - 0x3000 : 16;
 		AcquireSRWLockExclusive(&lock);
 		is_map |= is_known && is_of_map(*(uint32_t*)(command + COMMAND_NAME));
-		ours = !is_map;
+		ours = !is_map && is_on;
 		if (ours && shown && next_count < MOST_ROWS) {
 			Row* one = &next_rows[next_count++];
 			memset(one, 0, sizeof *one);
@@ -803,7 +821,7 @@ static void give_menu_back(void) {
 	if (panel && read_at(GetCurrentProcess(), panel, about, sizeof about) && *(uint8_t**)about == menu_type && !about[PART_ALPHA]) set_alpha(panel, menu_alpha);
 }
 
-static int is_menu_ours(void) { return menu_label && !is_gone; }
+static int is_menu_ours(void) { return menu_label && is_on && !is_gone; }
 
 static uint32_t* on_fade(uint8_t* fade, uint32_t* which) {
 	if (fade[FADE_IS_IN]) {
@@ -841,7 +859,7 @@ static void on_old_list(void* screen, uint8_t shown, uint8_t* drawn, uint8_t rem
 	int ours = 0;
 	for (int i = 0; i < MOST_PROMPTS && !ours; i++) ours = prompts[i].prompt && prompts[i].id == id && id && is_taken(&prompts[i]);
 	ReleaseSRWLockExclusive(&lock);
-	if (ours) return;
+	if (ours && is_on) return;
 	((void (*)(void*, uint8_t, void*, uint8_t))(base + DRAW_IN_LIST))(screen, shown, drawn, remove);
 }
 
@@ -863,6 +881,113 @@ static size_t room_of(const uint8_t* words) {
 	return room < 100 || room == 300 ? 0 : room;
 }
 
+#define MOST_HIDDEN 24
+typedef struct { uint32_t around, name; char how; } Hidden;
+static Hidden hidden[MOST_HIDDEN];
+static int hidden_count;
+
+#define MOST_TOUCHED 128
+static struct { uint8_t* part; void* type; Hidden as; } touched[MOST_TOUCHED];
+static int touched_count, next_touched;
+static SRWLOCK hidden_lock = SRWLOCK_INIT;
+
+static int is_hidden(const Hidden* one) {
+	for (int i = 0; i < hidden_count; i++) if (hidden[i].around == one->around && hidden[i].name == one->name && hidden[i].how == one->how) return 1;
+	return 0;
+}
+
+static void touch(uint8_t* part, const Hidden* as) {
+	int i = 0;
+	while (i < touched_count && touched[i].part != part) i++;
+	if (i == MOST_TOUCHED) i = next_touched++ % MOST_TOUCHED;
+	touched[i].part = part;
+	touched[i].type = *(void**)part;
+	touched[i].as = *as;
+	if (i == touched_count) touched_count++;
+}
+
+static void give_back(void) {
+	uint8_t about[PART_ALPHA + 1], *clear[MOST_TOUCHED];
+	int count = 0, all = 0, clear_count = 0;
+	AcquireSRWLockExclusive(&hidden_lock);
+	for (int i = 0; i < touched_count;) {
+		if (is_hidden(&touched[i].as)) { i++; continue; }
+		uint8_t* part = touched[i].part;
+		if (read_at(GetCurrentProcess(), part, about, sizeof about) && *(void**)about == touched[i].type && *(uint32_t*)(about + PART_NAME) == touched[i].as.name) {
+			if (touched[i].as.how != '~') part[PART_WANTED] = 1;
+			else if (!about[PART_ALPHA]) clear[clear_count++] = part;
+			count++;
+		}
+		all++;
+		touched[i] = touched[--touched_count];
+	}
+	ReleaseSRWLockExclusive(&hidden_lock);
+	for (int i = 0; i < clear_count; i++) set_alpha(clear[i], 100);
+	if (!all) return;
+	char text[96];
+	snprintf(text, sizeof text, "no longer hidden: %d parts of the screen given back, %d gone", count, all - count);
+	say(text);
+}
+
+static void hear_hidden(const char* from) {
+	uint32_t around = 0, name;
+	int count = 0;
+	AcquireSRWLockExclusive(&hidden_lock);
+	for (from = strpbrk(from, "|"); from && count < MOST_HIDDEN; from = strpbrk(from + 1, "|:,")) {
+		if (*from == '|') { if (sscanf(from + 1, "%8x", &around) != 1) break; }
+		else {
+			char how = from[1] == '-' || from[1] == '~' ? from[1] : 0;
+			from += how != 0;
+			if (sscanf(from + 1, "%8x", &name) != 1) continue;
+			hidden[count].around = around;
+			hidden[count].how = how;
+			hidden[count++].name = name;
+		}
+	}
+	hidden_count = count;
+	ReleaseSRWLockExclusive(&hidden_lock);
+}
+
+static void on_show(uint8_t* part) {
+	const uint8_t* around = part_around(part);
+	uint32_t name = *(uint32_t*)(part + PART_NAME);
+	int is_off = 0;
+	char how = 0;
+	if (around && hidden_count) {
+		uint32_t of = *(uint32_t*)(around + PART_NAME), many = *(uint32_t*)(around + PART_COUNT);
+		uint8_t** parts = *(uint8_t***)(around + PART_PARTS);
+		AcquireSRWLockExclusive(&hidden_lock);
+		for (int i = 0; i < hidden_count; i++) {
+			if (hidden[i].around != of) continue;
+			if (hidden[i].name == name) { is_off = 1; how = hidden[i].how; if (how != '-') touch(part, &hidden[i]); }
+
+			else if (!hidden[i].how) for (uint32_t j = 0; parts && j < many; j++) {
+				if (parts[j] && !parts[j][PART_WANTED] && *(uint32_t*)(parts[j] + PART_NAME) == hidden[i].name) touch(parts[j], &hidden[i]);
+			}
+		}
+		ReleaseSRWLockExclusive(&hidden_lock);
+	}
+	if (is_off && how != '~') {
+		if (!how) part[PART_WANTED] = 0;
+		return;
+	}
+	((void (*)(void*))(base + SHOW_PART))(part);
+	if (is_off) set_alpha(part, 0);
+}
+
+static int on_tab(int count, void* tabs, uint8_t* tab) {
+	int place = ((int (*)(int, void*, uint8_t*))(base + FIND_TAB))(count, tabs, tab);
+	const uint8_t* around = part_around(tab);
+	uint8_t* bar = *(uint8_t**)(tab + TAB_BAR);
+	int hides_here = 0;
+	if (!around || !bar) return place;
+	AcquireSRWLockShared(&hidden_lock);
+	for (int i = 0; i < hidden_count; i++) hides_here |= hidden[i].around == *(uint32_t*)(around + PART_NAME);
+	ReleaseSRWLockShared(&hidden_lock);
+	if (hides_here && place > 0 && *(int*)(bar + BAR_FIRST) == place && *(int*)(bar + BAR_NOW) == -1) *(int*)(bar + BAR_NOW) = 0;
+	return place;
+}
+
 static void find_labels(void) {
 	char text[sizeof MORE_MARK];
 	const char* had = label;
@@ -873,11 +998,12 @@ static void find_labels(void) {
 	void* key = base + TEXT_LOCK;
 	((void (*)(void*))(base + LOCK))(key);
 	int is_new = 0;
-	uint32_t asks = 0;
+	uint32_t asks = 0, hides = 0;
 	for (uint32_t i = 0; i < LABELS; i++) {
 		uint8_t* words = find_words(i);
 		if (!words || !read_at(self, words, text, sizeof text)) continue;
 		if (memcmp(text, PRESS_MARK, sizeof PRESS_MARK - 1) == 0) asks = i + 1;
+		if (memcmp(text, HIDE_MARK, sizeof HIDE_MARK - 1) == 0) hides = i + 1;
 		int is_ours_too = is_new_label(text, MODS_MARK, sizeof MODS_MARK - 1, had_mods, words);
 		int is_more = is_new_label(text, MORE_MARK, sizeof MORE_MARK - 1, had_more, words);
 		int is_menu = is_new_label(text, MENU_MARK, sizeof MENU_MARK - 1, had_menu, words);
@@ -891,7 +1017,12 @@ static void find_labels(void) {
 		label = (char*)words;
 		is_new = 1;
 	}
+	char list[256] = { 0 };
+	uint8_t* from = hides ? find_words(hides - 1) : NULL;
+	for (size_t i = 0; from && i < sizeof list - 1 && read_at(self, from + i, list + i, 1) && list[i]; i++);
 	((void (*)(void*))(base + UNLOCK))(key);
+	hear_hidden(is_away() ? "" : list);
+	give_back();
 	if (asks != press_label) { press_label = asks; press_heard = 0; }
 	if (is_new) say("the resource's label was found: telling it what the game shows");
 }
@@ -930,6 +1061,10 @@ static void hear(void) {
 	int got = sscanf(text, PRESS_MARK "%6u|%1u|", &number, &ours);
 	if (got < 2) number = press_number, ours = 0;
 	InterlockedExchange(&is_gone, got == 2 && strstr(text, GONE_MARK) != NULL);
+	if (is_gone) quiet = QUIET_FOR;
+	else if (got == 2 && number != last_number) quiet = 0;
+	if (got == 2) last_number = number;
+	if (is_away()) ours = 0;
 	int changed, done;
 	AcquireSRWLockExclusive(&lock);
 	changed = (ours != 0) != is_ours;
@@ -946,6 +1081,7 @@ static void hear(void) {
 	news[0] = 0;
 	ReleaseSRWLockExclusive(&lock);
 	if (heard[0] && lines < MOST_LINES) { say(heard); lines++; }
+	if (changed) next_look = 0;
 	if (changed) say(ours ? "buttons are the resource's now" : "buttons are the game's again");
 	if (done && lines < MOST_LINES) {
 		snprintf(text, sizeof text, "%08x  done by the resource's press", code);
@@ -1441,6 +1577,22 @@ static void tell_mods(void) {
 	if (length < mods_room) memcpy(mods_label, text, length + 1);
 }
 
+static void turn_off(void) {
+	say("the resource is gone: off, all is the game's");
+	AcquireSRWLockExclusive(&lock);
+	is_ours = 0;
+	for (int i = 0; i < MOST_HELD; i++) held[i].on = 0;
+	for (int i = 0; i < MOST_PROMPTS; i++) prompts[i].is_told = 0;
+	rows_count = next_count = rows_changed = 0;
+	ReleaseSRWLockExclusive(&lock);
+	hear_hidden("");
+	give_back();
+	give_menu_back();
+	menu_was_open = choices_count = 0;
+	look_at_lenses(0);
+	look_close(0);
+}
+
 static void tick(void* with) {
 	(void)with;
 	if (!page) return;
@@ -1450,7 +1602,15 @@ static void tick(void* with) {
 		next_look = now + 1000;
 		find_labels();
 	}
+	static ULONGLONG before;
+	if (quiet < QUIET_FOR) quiet += now - before < 100 ? (int)(now - before) : 100;
+	before = now;
 	hear();
+	if (is_away()) {
+		if (InterlockedExchange(&is_on, 0)) turn_off();
+		return;
+	}
+	if (!InterlockedExchange(&is_on, 1)) say("the resource is there: on");
 	look_at_lenses(1);
 	if (label) tell();
 	tell_menu();
@@ -1511,6 +1671,8 @@ static void unload(void* with) {
 	if (put_back(CALLS) & put_back_fades()) say("the game's calls are back as they were");
 	else say("a call of the game was changed by someone else, left alone");
 	give_menu_back();
+	hear_hidden("");
+	give_back();
 	AcquireSRWLockExclusive(&lock);
 	is_ours = 0;
 	for (int i = 0; i < MOST_HELD; i++) held[i].on = 0;
@@ -1566,6 +1728,8 @@ __declspec(dllexport) void larp_mod_main(const Host* given) {
 	write_jump(got + 0x40 * ON_ROWS_END, on_rows_end);
 	write_jump(got + 0x40 * ON_VIEW, on_view);
 	write_jump(got + 0x40 * ON_MENU, on_menu);
+	for (int i = ON_SHOW; i <= ON_SHOW_JUMP; i++) write_jump(got + 0x40 * i, on_show);
+	write_jump(got + 0x40 * ON_TAB, on_tab);
 	write_call(got + 0x40 * ON_LIST, on_list, 0);
 	write_call(got + 0x40 * ON_OLD_LIST, on_old_list, 0);
 	write_call(got + 0x40 * ON_FOCUS_LIST, on_focus_list, 1);
@@ -1581,6 +1745,10 @@ __declspec(dllexport) void larp_mod_main(const Host* given) {
 	next_look = 0;
 	press_label = 0;
 	press_heard = 0;
+	hidden_count = touched_count = 0;
+	quiet = QUIET_FOR;
+	last_number = ~0u;
+	is_on = 0;
 	menu_panel = NULL;
 	menu_focus = menu_done = -1;
 	is_gone = menu_was_open = choices_count = 0;
