@@ -8,4 +8,4 @@ if not defined VS (
 )
 call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d "%~dp0" || exit /b 1
-cl /nologo /W4 /O2 /MT /LD /Brepro /D_CRT_SECURE_NO_WARNINGS lsi-bridge.c /Fe:lsi-bridge.dll /link /Brepro bcrypt.lib || exit /b 1
+cl /nologo /W4 /O2 /MT /LD /Brepro /D_CRT_SECURE_NO_WARNINGS lsi-bridge.c /Fe:lsi-bridge.dll /link /Brepro bcrypt.lib user32.lib || exit /b 1
