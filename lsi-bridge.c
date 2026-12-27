@@ -20,7 +20,7 @@ typedef struct {
 
 #define NAME "lsi-bridge"
 
-#define VERSION "1.3.0"
+#define VERSION "1.4.0"
 
 #define GAME_STAMP 1794606036u
 #define GAME_IMAGE 184995840u
@@ -81,6 +81,37 @@ typedef struct {
 #define MARK_PART 0x76C100u
 
 static const uint32_t BOX_KINDS[] = { 0x631AD00, 0x6310470, 0x63100A0 };
+
+#define SET_DOOR 0x3CD5FF0u
+#define FIND_DOOR 0x135EE10u
+#define DOOR_FLAGS 0x34
+#define DRIVE_DOOR 0x3CD6F20u
+#define MOVE_DOOR 0x3CD6F80u
+#define DOOR_MODE 0x100
+#define DOOR_AJAR 0xEAu
+#define DOOR_ASKED 0x78
+#define DOOR_ABOVE 0x80
+#define ABOVE 5
+#define DOOR_LOCKED 0x1u
+#define DOOR_PICKED 0x80000u
+#define DOOR_STUCK 0x200000u
+
+#define SET_TRAIT 0x1267370u
+#define FIND_TRAITS 0x4EF6280u
+#define TRAITS_LOCK 0xAAD44E0u
+#define OWN_CHARACTER 0xAB56E38u
+#define OWN_CAR 0xAB760C8u
+#define CAR_SIGNS 0x4E24670u
+#define CAR_FREE 17
+#define CAR_PACE 0x4DB7A10u
+#define CAN_SWITCH 0x2838000u
+#define HAND_SIGNS 0x4F3A1D0u
+#define ARMED_SIGNS 0x4E63D10u
+#define AREA_RULE 0x5778D0u
+#define CHARACTER_NUMBER 0x9C
+#define TRAITS_ASKED 0x10
+#define TRAITS 1116
+#define MOST_TRAITS 16
 #define FIND_TAB 0x5918F0u
 #define TAB_BAR 0x1C8
 #define BAR_FIRST 0x338
@@ -97,11 +128,11 @@ static const uint32_t BOX_KINDS[] = { 0x631AD00, 0x6310470, 0x63100A0 };
 #define A_SCROLLER 0x45cba9cbu
 #define A_STACK 0xeee92d9fu
 
-enum { ON_ACTION, ON_WORLD, ON_LIST, ON_OLD_LIST, ON_MAKE, ON_FOCUS_LIST, ON_FOCUS_WORLD, ON_FOCUS_MAKE, ON_END, ON_TAP, ON_HOLD, ON_BUTTONS, ON_ROWS_END, ON_VIEW, ON_MENU, ON_SHOW, ON_SHOW_NEW, ON_SHOW_JUMP, ON_TAB, CALLS };
-static const uint32_t CALL_AT[CALLS] = { 0x504791, 0x6FC1A1, 0x6FC1BF, 0x6FB31E, 0x6FC214, 0x6FBEE0, 0x6FBECC, 0x6FBF33, 0x6FAE80, 0x42CE23, 0x42CE64, 0x226128C, 0xCABDE9, 0x7A4689, 0x2329EC4, 0x66A9D0, 0x1CC01C9, 0x669EE1, 0x2A2F963 };
+enum { ON_ACTION, ON_WORLD, ON_LIST, ON_OLD_LIST, ON_MAKE, ON_FOCUS_LIST, ON_FOCUS_WORLD, ON_FOCUS_MAKE, ON_END, ON_TAP, ON_HOLD, ON_BUTTONS, ON_ROWS_END, ON_VIEW, ON_MENU, ON_SHOW, ON_SHOW_NEW, ON_SHOW_JUMP, ON_TAB, ON_AREA, CALLS };
+static const uint32_t CALL_AT[CALLS] = { 0x504791, 0x6FC1A1, 0x6FC1BF, 0x6FB31E, 0x6FC214, 0x6FBEE0, 0x6FBECC, 0x6FBF33, 0x6FAE80, 0x42CE23, 0x42CE64, 0x226128C, 0xCABDE9, 0x7A4689, 0x2329EC4, 0x66A9D0, 0x1CC01C9, 0x669EE1, 0x2A2F963, 0x5778AC };
 
 static uint8_t call_start(int which) { return which == ON_SHOW_JUMP ? 0x85 : 0xe8; }
-static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LIST, DRAW_IN_LIST, MAKE_IN_WORLD, DRAW_IN_LIST, DRAW_FOCUS_WORLD, MAKE_FOCUS_WORLD, DRAW_FOCUS, RUN_PRESS, RUN_PRESS, DRAW_IN_LIST, END_ROWS, TURN_VIEW, SAY_WHAT, SHOW_PART, SHOW_PART, SHOW_PART, FIND_TAB };
+static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LIST, DRAW_IN_LIST, MAKE_IN_WORLD, DRAW_IN_LIST, DRAW_FOCUS_WORLD, MAKE_FOCUS_WORLD, DRAW_FOCUS, RUN_PRESS, RUN_PRESS, DRAW_IN_LIST, END_ROWS, TURN_VIEW, SAY_WHAT, SHOW_PART, SHOW_PART, SHOW_PART, FIND_TAB, AREA_RULE };
 
 #define ACTION_CODE 0x24
 #define WANT_VISIBLE 0xAF
@@ -143,6 +174,8 @@ static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LI
 #define ROW_ICON 0xC0
 #define ROW_COMMAND 0xD0
 #define ROW_ODD 0xD4
+#define UP_AND_DOWN 0x11e33690u
+#define SIDE_TO_SIDE 0x7f725989u
 #define PRESS_DONE 0x11
 #define PRESS_PROGRESS 0x14
 #define STILL 4
@@ -189,6 +222,19 @@ static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LI
 #define ALLOW_MARK "lsi_allow "
 #define ALLOW_NAME "LARP_FREEMODE_ALLOW"
 #define MOST_ALLOWED 16
+
+#define TRAITS_MARK "lsi_own "
+#define DOORS_MARK "lsi_doors"
+
+#define MOVE_MARK "lsi_move "
+#define AJAR_MARK "lsi_ajar "
+#define MOST_MOVES 12
+#define MOVE_AGAIN 1000
+#define DRIVE_TRIES 3
+#define MOVE_TRIES 8
+#define MOVED 60
+#define AJAR_EACH 200
+#define MOST_TRIES 3
 
 #define GONE_MARK "|0|off"
 
@@ -294,6 +340,8 @@ static char* words_label;
 static size_t words_room;
 static char* games_label;
 static size_t games_room;
+static char* ajar_label;
+static size_t ajar_room;
 static volatile LONG is_gone;
 
 #define QUIET_FOR 1500
@@ -361,6 +409,15 @@ static int is_taken(const Prompt* one) {
 static int read_at(HANDLE process, const uint8_t* at, void* into, size_t count) {
 	SIZE_T got = 0;
 	return ReadProcessMemory(process, at, into, count, &got) && got == count;
+}
+
+static size_t read_text(const uint8_t* at, char* into) {
+	HANDLE self = GetCurrentProcess();
+	size_t end = 0;
+	if (at && read_at(self, at, into, 255)) end = strnlen(into, 255);
+	else for (; at && end < 255 && read_at(self, at + end, into + end, 1) && into[end]; end++);
+	into[end] = 0;
+	return end;
 }
 
 static int is_known_game(HANDLE process, const uint8_t* at) {
@@ -904,6 +961,8 @@ static void on_buttons(void* screen, uint8_t shown, uint8_t* drawn, uint8_t remo
 			one->odd = *(uint32_t*)(about + ROW_ODD);
 
 			one->button = button < 16 ? (char)('a' + button) : button < 20 && number && !one->odd ? (char)('s' + button - 16) : 0;
+			if (!number && one->odd == UP_AND_DOWN) one->button = 'q';
+			if (!number && one->odd == SIDE_TO_SIDE) one->button = 'r';
 		}
 		ReleaseSRWLockExclusive(&lock);
 	}
@@ -1192,6 +1251,388 @@ static void allow_scripts(const char* from) {
 	say(line);
 }
 
+typedef struct {
+	uint64_t name;
+	uint32_t had, was;
+	int is_locked, is_changed, is_done, tries;
+	int going;
+} Door;
+static Door* doors;
+static int doors_count;
+static char doors_heard[LABELS * 256];
+
+static int read_door(uint64_t name, uint32_t* flags, uint32_t* asked, uint32_t* above_it) {
+	uint8_t* door = ((uint8_t* (*)(uint64_t))(base + FIND_DOOR))(name);
+	HANDLE self = GetCurrentProcess();
+	uint32_t above[ABOVE * 2];
+	if (!door || !read_at(self, door + DOOR_FLAGS, flags, 4) || !read_at(self, door + DOOR_ASKED, asked, 8) || !read_at(self, door + DOOR_ABOVE, above, sizeof above)) return 0;
+	*above_it = 0;
+	for (int i = 0; i < ABOVE; i++) *above_it |= above[i * 2];
+	return 1;
+}
+
+static int is_as_wanted(uint32_t flags, uint32_t above_it, int is_locked) {
+	if (is_locked) return above_it & DOOR_LOCKED || ((flags & DOOR_LOCKED) && (flags & (DOOR_PICKED | DOOR_STUCK)) != DOOR_PICKED);
+	if (flags & DOOR_STUCK & ~above_it) return 0;
+	return above_it & DOOR_LOCKED || !(flags & DOOR_LOCKED) || flags & DOOR_PICKED;
+}
+
+static void set_door(uint64_t name, uint32_t bits, uint32_t how, uint32_t no_more) {
+	uint64_t given[5] = { name, 0, bits, how, no_more };
+	struct { uint64_t* given; uint64_t unused; int count; uint8_t rest[108]; } call = { given, 0, 5, { 0 } };
+	((void (*)(void*))(base + SET_DOOR))(&call);
+}
+
+static int by_name(const void* one, const void* other) {
+	uint64_t a = ((const Door*)one)->name, b = ((const Door*)other)->name;
+	return a < b ? -1 : a > b;
+}
+
+static void list_doors(const char* from) {
+	const uint32_t ours = DOOR_LOCKED | DOOR_PICKED | DOOR_STUCK;
+	unsigned long long name;
+	uint32_t flags, asked[2], above_it;
+	int most = 0, count = 0;
+	for (const char* at = from; (at = strpbrk(at, "|,")) != NULL; at++) most++;
+	Door* list = most ? calloc(most, sizeof *list) : NULL;
+	if (most && !list) return;
+	for (const char* at = from; (at = strpbrk(at, "|,")) != NULL; at++) {
+		int is_locked = at[1] == '-';
+		const char* letters = at + 1 + is_locked;
+		if (strspn(letters, "0123456789abcdef") != 16 || sscanf(letters, "%16llx", &name) != 1 || !name) continue;
+		list[count].name = name;
+		list[count++].is_locked = is_locked;
+	}
+	if (count) qsort(list, count, sizeof *list, by_name);
+	int kept = 0;
+	for (int i = 0; i < count; i++) {
+		if (kept && list[kept - 1].name == list[i].name) continue;
+		list[kept++] = list[i];
+	}
+	for (int i = 0; i < doors_count; i++) {
+		Door* one = &doors[i];
+		Door* now = kept ? bsearch(one, list, kept, sizeof *list, by_name) : NULL;
+		if (now) {
+			int is_locked = now->is_locked;
+			*now = *one;
+			if (is_locked != one->is_locked) now->is_done = now->tries = 0;
+			now->is_locked = is_locked;
+		} else if (one->is_changed && read_door(one->name, &flags, asked, &above_it)) {
+			set_door(one->name, one->had, one->was, ours & ~one->had);
+		}
+	}
+	free(doors);
+	doors = list;
+	doors_count = kept;
+	strcpy(doors_heard, from);
+}
+
+static void hear_doors(const char* from) {
+	const uint32_t ours = DOOR_LOCKED | DOOR_PICKED | DOOR_STUCK;
+	uint32_t flags, asked[2], above_it, after;
+	char line[160];
+	if (strcmp(from, doors_heard)) list_doors(from);
+	for (Door* one = doors; one < doors + doors_count; one++) {
+		if (!read_door(one->name, &flags, asked, &above_it)) continue;
+		if (is_as_wanted(flags, above_it, one->is_locked)) { one->is_done = 1; continue; }
+		if (one->is_done) one->is_done = one->tries = 0;
+		if (one->tries >= MOST_TRIES) continue;
+		if (!one->is_changed) {
+			one->is_changed = 1;
+			one->had = asked[0] & ours;
+			one->was = asked[1] & ours;
+		}
+		int is_again = one->tries++ > 0;
+		if (one->is_locked) {
+			set_door(one->name, DOOR_LOCKED | DOOR_PICKED | (one->had & DOOR_STUCK), DOOR_LOCKED | (one->was & DOOR_STUCK), DOOR_STUCK & ~one->had);
+		} else {
+
+			uint32_t picked = is_again && flags & DOOR_LOCKED ? DOOR_PICKED : 0;
+			set_door(one->name, DOOR_LOCKED | DOOR_STUCK | picked, picked, 0);
+		}
+		if (!read_door(one->name, &after, asked, &above_it) || lines >= MOST_LINES) continue;
+		snprintf(line, sizeof line, "door %016llx: flags %x -> %x, %s%s", (unsigned long long)one->name, flags, after, is_as_wanted(after, above_it, one->is_locked) ? "" : "still not ", one->is_locked ? "locked" : "open");
+		say(line);
+		lines++;
+	}
+}
+
+typedef struct { uint64_t name; int to, is_at_once, tries, last; ULONGLONG next; } Move;
+static Move moves[MOST_MOVES];
+static int moves_count;
+static char moves_heard[256];
+static uint32_t moves_label;
+
+static int thousandths(uint16_t half) {
+	int size = (half >> 10) & 31, value = half & 1023;
+	float it = size ? (1 + value / 1024.0f) * (float)(1 << size) / 32768.0f : value / 16777216.0f;
+	it = it > 2 ? 2 : it;
+	return (int)((half & 0x8000 ? -it : it) * 1000 + (half & 0x8000 ? -0.5f : 0.5f));
+}
+
+static int read_ajar(uint64_t name, int* at, int* to) {
+	uint8_t* door = ((uint8_t* (*)(uint64_t))(base + FIND_DOOR))(name);
+	uint16_t both[3];
+	if (!door || !read_at(GetCurrentProcess(), door + DOOR_AJAR, both, sizeof both)) return 0;
+	*at = thousandths(both[0]);
+	*to = thousandths(both[2]);
+	return 1;
+}
+
+static void hear_moves(const char* from) {
+	unsigned long long name;
+	int to, at, going, length;
+	char line[160];
+	if (strcmp(from, moves_heard)) {
+		Move had[MOST_MOVES];
+		int had_count = moves_count;
+		memcpy(had, moves, sizeof had);
+		moves_count = 0;
+		for (const char* one = from; (one = strpbrk(one, "|,")) != NULL && moves_count < MOST_MOVES; one++) {
+			if (strspn(one + 1, "0123456789abcdef") != 16 || sscanf(one + 1, "%16llx=%d%n", &name, &to, &length) != 2 || !name || to < -1000 || to > 1000) continue;
+			Move new = { name, to, one[1 + length] == '!', 0, 9999, 0 };
+			for (int i = 0; i < had_count; i++) if (had[i].name == name && had[i].to == to && had[i].is_at_once == new.is_at_once) new = had[i];
+			moves[moves_count++] = new;
+		}
+		strcpy(moves_heard, from);
+	}
+	for (Move* one = moves; one < moves + moves_count; one++) {
+		if (one->tries >= MOVE_TRIES || !read_ajar(one->name, &at, &going)) continue;
+		if (abs(at - one->to) <= MOVED || (abs(one->to) == 1000 && abs(at) >= 1000 - MOVED)) { one->last = at; continue; }
+		if (at != one->last && (one->tries || (abs(going - one->to) <= MOVED && !one->is_at_once))) { one->last = at; one->next = GetTickCount64() + MOVE_AGAIN; continue; }
+		if (GetTickCount64() < one->next) continue;
+		one->last = at;
+		one->next = GetTickCount64() + MOVE_AGAIN;
+
+		int turned = one->tries >= 4 && one->tries % 2 && abs(one->to) == 1000;
+		float wide = (turned ? -one->to : one->to) / 1000.0f;
+		uint64_t given[4] = { one->name, 0, 1, 0 };
+		memcpy(&given[1], &wide, sizeof wide);
+		struct { uint64_t* given; uint64_t unused; int count; uint8_t rest[108]; } call = { given, 0, 4, { 0 } };
+
+		int is_driven = !one->is_at_once && one->tries < DRIVE_TRIES;
+		((void (*)(void*))(base + (is_driven ? DRIVE_DOOR : MOVE_DOOR)))(&call);
+		one->tries++;
+		if (lines >= MOST_LINES) continue;
+		snprintf(line, sizeof line, "door %016llx: at %d, going %d, %s to %d, try %d", (unsigned long long)one->name, at, going, is_driven ? "driven" : "put", (int)(wide * 1000), one->tries);
+		say(line);
+		lines++;
+	}
+}
+
+static void tell_ajar(void) {
+	static uint32_t number;
+	char body[256] = "|", text[300];
+	size_t end = 1;
+	int at, to;
+	char moved[256] = { 0 };
+	if (moves_label) {
+		void* key = base + TEXT_LOCK;
+		((void (*)(void*))(base + LOCK))(key);
+		uint8_t* words = find_words(moves_label - 1);
+		if (words) read_text(words, moved);
+		((void (*)(void*))(base + UNLOCK))(key);
+	}
+	hear_moves(memcmp(moved, MOVE_MARK, sizeof MOVE_MARK - 1) ? "" : moved);
+	if (!ajar_label) return;
+	for (int i = 0; i < doors_count; i++) {
+		if (!read_ajar(doors[i].name, &at, &to)) continue;
+		if (to != doors[i].going) {
+			uint8_t* door = ((uint8_t* (*)(uint64_t))(base + FIND_DOOR))(doors[i].name);
+			char line[120];
+			uint8_t mode = 0;
+			if (door) read_at(GetCurrentProcess(), door + DOOR_MODE, &mode, 1);
+			snprintf(line, sizeof line, "door %016llx: at %d, going %d -> %d, mode %u", (unsigned long long)doors[i].name, at, doors[i].going, to, mode);
+			if (lines++ < MOST_LINES) say(line);
+			doors[i].going = to;
+		}
+		if ((abs(at) < MOVED && abs(to) < MOVED)) continue;
+		char one[40];
+		int length = snprintf(one, sizeof one, "%016llx=%d/%d,", (unsigned long long)doors[i].name, at, to);
+		if (sizeof AJAR_MARK + 14 + end + (size_t)length > ajar_room) break;
+		memcpy(body + end, one, (size_t)length + 1);
+		end += (size_t)length;
+	}
+	number = (number + 1) % 1000000;
+	int used = snprintf(text, sizeof text, AJAR_MARK "%06u%s|%06u", number, body, number);
+	if (used > 0 && (size_t)used < ajar_room) memcpy(ajar_label, text, (size_t)used + 1);
+}
+
+static struct { uint32_t which; int is_changed; } traits[MOST_TRAITS];
+static int traits_count;
+static uint8_t* traits_of;
+static uint32_t traits_number;
+static struct { uint32_t which; int was; } watched_traits[MOST_TRAITS];
+static volatile uint32_t own_number, free_areas[3];
+
+#define MOST_BANS 24
+static struct { uint32_t rules[3], which; } bans[MOST_BANS];
+static int bans_count;
+static SRWLOCK bans_lock = SRWLOCK_INIT;
+
+static void tell_ban(const uint32_t* rules, const uint8_t* weapon, int is_free) {
+	uint32_t which = 0;
+	char line[120];
+	int i = 0;
+	if (weapon) read_at(GetCurrentProcess(), weapon + 0x20, &which, sizeof which);
+	AcquireSRWLockExclusive(&bans_lock);
+	while (i < bans_count && (memcmp(bans[i].rules, rules, 12) || bans[i].which != which)) i++;
+	int is_new = i == bans_count && i < MOST_BANS;
+	if (is_new) {
+		memcpy(bans[i].rules, rules, 12);
+		bans[i].which = which;
+		bans_count++;
+	}
+	ReleaseSRWLockExclusive(&bans_lock);
+	if (!is_new) return;
+	snprintf(line, sizeof line, "own character: the area forbids %08x %08x %08x for %08x, %s", rules[0], rules[1], rules[2], which, is_free ? "not here" : "left so");
+	say(line);
+}
+
+static uint8_t on_area(const void* at, uint32_t number, const uint32_t* rules, const uint8_t* weapon) {
+	uint8_t is_forbidden = ((uint8_t (*)(const void*, uint32_t, const uint32_t*, const uint8_t*))(base + AREA_RULE))(at, number, rules, weapon);
+	if (!is_forbidden || !is_on || !number || number != own_number) return is_forbidden;
+	int is_free = !(rules[0] & ~free_areas[0]) && !(rules[1] & ~free_areas[1]) && !(rules[2] & ~free_areas[2]);
+	tell_ban(rules, weapon, is_free);
+	return !is_free;
+}
+
+static void look_at_hands(void) {
+	static int was = -1;
+	uint32_t number = own_number;
+	uint8_t signs = 0;
+	char line[120];
+	if (!number) return;
+	uint8_t* hand = ((uint8_t* (*)(uint32_t))(base + HAND_SIGNS))(number);
+	uint8_t* armed = ((uint8_t* (*)(uint32_t))(base + ARMED_SIGNS))(number);
+	uint8_t* kept = ((uint8_t* (*)(uint32_t))(base + FIND_TRAITS))(number);
+	int is = ((uint8_t (*)(uint32_t))(base + CAN_SWITCH))(number) != 0;
+	if (hand && read_at(GetCurrentProcess(), hand + 0x48, &signs, 1) && signs & 0x20) is |= 2;
+	if (armed && read_at(GetCurrentProcess(), armed + 0x234, &signs, 1) && signs & 0x40) is |= 4;
+	if (kept && read_at(GetCurrentProcess(), kept + 0x28, &signs, 1) && signs & 0x20) is |= 8;
+	if (kept && read_at(GetCurrentProcess(), kept + 0xB4, &signs, 1) && signs & 0x20) is |= 16;
+	if (kept && read_at(GetCurrentProcess(), kept + 0x12, &signs, 1) && signs & 8) is |= 32;
+	if (kept && read_at(GetCurrentProcess(), kept + 0x9E, &signs, 1) && signs & 8) is |= 64;
+	if (is == was) return;
+	was = is;
+	if (lines++ >= MOST_LINES) return;
+	snprintf(line, sizeof line, "own character: may change weapon %d; hand %d, armed %d, 197 %d %d, 19 %d %d", is & 1, is >> 1 & 1, is >> 2 & 1, is >> 3 & 1, is >> 4 & 1, is >> 5 & 1, is >> 6 & 1);
+	say(line);
+}
+
+static int has_trait(const uint8_t* kept, uint32_t which) {
+	return ((const uint32_t*)(kept + TRAITS_ASKED))[which >> 5] >> (which & 31) & 1;
+}
+static void set_trait(uint8_t* character, uint32_t which, int is_on_now) {
+	void* key = base + TRAITS_LOCK;
+	((void (*)(void*))(base + LOCK))(key);
+	((void (*)(void*, uint32_t, uint32_t))(base + SET_TRAIT))(character, which, is_on_now);
+	((void (*)(void*))(base + UNLOCK))(key);
+}
+static volatile int wants_car;
+static uint32_t car_number;
+
+static int free_car(uint32_t number, int is_free) {
+	uint8_t* kept = ((uint8_t* (*)(uint32_t))(base + CAR_SIGNS))(number);
+	int is_changed = 0;
+	if (!kept) return 0;
+	void* key = base + TRAITS_LOCK;
+	((void (*)(void*))(base + LOCK))(key);
+	uint32_t* signs = (uint32_t*)(kept + 0x10);
+	if ((*signs >> CAR_FREE & 1) != (uint32_t)is_free) {
+		*signs ^= 1u << CAR_FREE;
+		is_changed = 1;
+		if (*(uint64_t*)(kept + 0x20) | *(uint64_t*)(kept + 0x30)) (*(void (**)(void*, uint32_t))(kept + 0x38))(kept + 0x20, CAR_FREE);
+	}
+	((void (*)(void*))(base + UNLOCK))(key);
+	return is_changed;
+}
+
+static void give_car_back(void) {
+	if (car_number) free_car(car_number, 0);
+	car_number = 0;
+}
+
+static void look_at_car(void) {
+	static uint32_t was_areas, was_of;
+	uint8_t* car = *(uint8_t* volatile*)(base + OWN_CAR);
+	uint32_t number = 0, areas = 0;
+	float limit = 0;
+	char line[120];
+	if (!wants_car) return;
+	if (!car || !read_at(GetCurrentProcess(), car + CHARACTER_NUMBER, &number, sizeof number) || !number) { give_car_back(); return; }
+	uint8_t* pace = ((uint8_t* (*)(uint32_t))(base + CAR_PACE))(number);
+	if (!pace) { give_car_back(); return; }
+	if (number != car_number) give_car_back();
+	if (free_car(number, 1)) car_number = number;
+	if (!read_at(GetCurrentProcess(), pace + 0x4BC, &areas, sizeof areas) || !read_at(GetCurrentProcess(), pace + 0x470, &limit, sizeof limit)) return;
+	areas &= 0xFF;
+	if (areas == was_areas && number == was_of) return;
+	was_areas = areas;
+	was_of = number;
+	if (lines++ >= MOST_LINES) return;
+	snprintf(line, sizeof line, "own car: %u areas with a speed limit, it is %.1f", areas, limit > 9999 ? -1 : limit);
+	say(line);
+}
+
+static void hear_traits(const char* from) {
+	uint32_t asked[MOST_TRAITS], number = 0, areas[3] = { 0 };
+	wants_car = strstr(from, "|car") || strstr(from, ",car");
+	if (!wants_car) give_car_back();
+	int count = 0, watched = 0;
+	for (from = strpbrk(from, "|,"); from && count < MOST_TRAITS; from = strpbrk(from + 1, "|,")) {
+		uint32_t which;
+		if (from[1] == 'a' && sscanf(from + 2, "%2u", &which) == 1 && which < 96) areas[which >> 5] |= 1u << (which & 31);
+		if (from[1] == '?' && sscanf(from + 2, "%4u", &which) == 1 && which < TRAITS && watched < MOST_TRAITS) watched_traits[watched++].which = which;
+		if (sscanf(from + 1, "%4u", &which) == 1 && which < TRAITS) asked[count++] = which;
+	}
+	for (int i = 0; i < 3; i++) free_areas[i] = areas[i];
+	if (!areas[0] && !areas[1] && !areas[2]) own_number = 0;
+	if (!count && !watched && !traits_count && !areas[0] && !areas[1] && !areas[2]) return;
+	uint8_t* character = *(uint8_t* volatile*)(base + OWN_CHARACTER);
+	if (!character || !read_at(GetCurrentProcess(), character + CHARACTER_NUMBER, &number, sizeof number)) { traits_count = 0; own_number = 0; return; }
+	own_number = number;
+	const uint8_t* kept = ((uint8_t* (*)(uint32_t))(base + FIND_TRAITS))(number);
+	if (character != traits_of || number != traits_number) traits_count = 0;
+	traits_of = character;
+	traits_number = number;
+	char line[100];
+	for (int i = 0; kept && i < watched; i++) {
+		int is_now = has_trait(kept, watched_traits[i].which);
+		if (is_now == watched_traits[i].was) continue;
+		watched_traits[i].was = is_now;
+		if (lines++ >= MOST_LINES) continue;
+		snprintf(line, sizeof line, "own character: the game turned %u %s", watched_traits[i].which, is_now ? "on" : "off");
+		say(line);
+	}
+	for (int i = 0; i < traits_count;) {
+		int is_asked = 0;
+		for (int k = 0; k < count; k++) is_asked |= asked[k] == traits[i].which;
+		if (is_asked) { i++; continue; }
+		if (traits[i].is_changed) set_trait(character, traits[i].which, 0);
+		traits[i] = traits[--traits_count];
+	}
+	for (int k = 0; k < count; k++) {
+		int i = 0;
+		while (i < traits_count && traits[i].which != asked[k]) i++;
+		int was = kept && has_trait(kept, asked[k]);
+		if (i == traits_count) {
+			traits[i].which = asked[k];
+			traits[i].is_changed = !was;
+			traits_count++;
+		} else if (was) {
+			continue;
+		}
+		if (was) continue;
+		traits[i].is_changed = 1;
+		set_trait(character, asked[k], 1);
+		kept = ((uint8_t* (*)(uint32_t))(base + FIND_TRAITS))(number);
+		if (lines++ >= MOST_LINES) continue;
+		snprintf(line, sizeof line, "own character: %u is %s", asked[k], kept && has_trait(kept, asked[k]) ? "on" : "still off");
+		say(line);
+	}
+}
+
 static void find_labels(void) {
 	char text[sizeof MORE_MARK];
 	const char* had = label;
@@ -1200,11 +1641,14 @@ static void find_labels(void) {
 	const char* had_menu = menu_label;
 	const char* had_words = words_label;
 	const char* had_games = games_label;
+	const char* had_ajar = ajar_label;
 	HANDLE self = GetCurrentProcess();
 	void* key = base + TEXT_LOCK;
 	((void (*)(void*))(base + LOCK))(key);
 	int is_new = 0;
-	uint32_t asks = 0, hides = 0, hides_more = 0, allows = 0;
+	uint32_t asks = 0, hides = 0, hides_more = 0, allows = 0, own = 0, moves_in = 0;
+	static char open[LABELS * 256 + 1];
+	size_t open_end = 0;
 	for (uint32_t i = 0; i < LABELS; i++) {
 		uint8_t* words = find_words(i);
 		if (!words || !read_at(self, words, text, sizeof text)) continue;
@@ -1212,18 +1656,25 @@ static void find_labels(void) {
 		if (memcmp(text, HIDE_MARK, sizeof HIDE_MARK - 1) == 0) hides = i + 1;
 		if (memcmp(text, HIDE_MORE_MARK, sizeof HIDE_MORE_MARK - 1) == 0) hides_more = i + 1;
 		if (memcmp(text, ALLOW_MARK, sizeof ALLOW_MARK - 1) == 0) allows = i + 1;
+		if (memcmp(text, TRAITS_MARK, sizeof TRAITS_MARK - 1) == 0) own = i + 1;
+		if (memcmp(text, MOVE_MARK, sizeof MOVE_MARK - 1) == 0) moves_in = i + 1;
+		if (memcmp(text, DOORS_MARK, sizeof DOORS_MARK - 1) == 0) {
+			open_end += read_text(words, open + open_end);
+		}
 		int is_ours_too = is_new_label(text, MODS_MARK, sizeof MODS_MARK - 1, had_mods, words);
 		int is_more = is_new_label(text, MORE_MARK, sizeof MORE_MARK - 1, had_more, words);
 		int is_menu = is_new_label(text, MENU_MARK, sizeof MENU_MARK - 1, had_menu, words);
 		int is_words = is_new_label(text, WORDS_MARK, sizeof WORDS_MARK - 1, had_words, words);
 		int is_games = is_new_label(text, GAMES_MARK, sizeof GAMES_MARK - 1, had_games, words);
-		if (!is_ours_too && !is_more && !is_menu && !is_words && !is_games && !is_new_label(text, MARK, sizeof MARK - 1, had, words)) continue;
+		int is_ajar = is_new_label(text, AJAR_MARK, sizeof AJAR_MARK - 1, had_ajar, words);
+		if (!is_ours_too && !is_more && !is_menu && !is_words && !is_games && !is_ajar && !is_new_label(text, MARK, sizeof MARK - 1, had, words)) continue;
 		size_t room = room_of(words);
 		if (!room) continue;
 		if (is_ours_too) { mods_room = room; mods_label = (char*)words; continue; }
 		if (is_menu) { menu_room = room; menu_label = (char*)words; continue; }
 		if (is_words) { words_room = room; words_label = (char*)words; continue; }
 		if (is_games) { games_room = room; games_label = (char*)words; continue; }
+		if (is_ajar) { ajar_room = room; ajar_label = (char*)words; continue; }
 		if (is_more) { more_room = room; more_label = (char*)words; continue; }
 		label_room = room;
 		label = (char*)words;
@@ -1231,18 +1682,18 @@ static void find_labels(void) {
 	}
 	char list[512] = { 0 };
 	const uint32_t both[2] = { hides, hides_more };
-	for (size_t i = 0, end = 0; i < 2; i++) {
-		uint8_t* from = both[i] ? find_words(both[i] - 1) : NULL;
-		size_t start = end;
-		for (; from && end < start + 255 && read_at(self, from + end - start, list + end, 1) && list[end]; end++);
-		list[end] = 0;
-	}
+	for (size_t i = 0, end = 0; i < 2; i++) if (both[i]) end += read_text(find_words(both[i] - 1), list + end);
 	char scripts[256] = { 0 };
-	uint8_t* wanted = allows ? find_words(allows - 1) : NULL;
-	for (size_t i = 0; wanted && i < sizeof scripts - 1 && read_at(self, wanted + i, scripts + i, 1) && scripts[i]; i++);
+	if (allows) read_text(find_words(allows - 1), scripts);
+	char character[256] = { 0 };
+	if (own) read_text(find_words(own - 1), character);
+	moves_label = moves_in;
 	((void (*)(void*))(base + UNLOCK))(key);
+	open[open_end] = 0;
 	hear_hidden(is_away() && !is_halted ? "" : list);
 	allow_scripts(is_away() && !is_halted ? "" : scripts);
+	hear_doors(is_away() && !is_halted ? "" : open);
+	hear_traits(is_away() && !is_halted ? "" : character);
 	give_back();
 	if (asks != press_label) { press_label = asks; press_heard = 0; }
 	if (is_new) say("the resource's label was found: telling it what the game shows");
@@ -1276,7 +1727,7 @@ static void hear(void) {
 	void* key = base + TEXT_LOCK;
 	((void (*)(void*))(base + LOCK))(key);
 	uint8_t* words = find_words(press_label - 1);
-	for (size_t i = 0; words && i < sizeof text - 1 && read_at(GetCurrentProcess(), words + i, text + i, 1) && text[i]; i++);
+	read_text(words, text);
 	((void (*)(void*))(base + UNLOCK))(key);
 	uint32_t number, ours, code;
 	int got = sscanf(text, PRESS_MARK "%6u|%1u|", &number, &ours);
@@ -1858,7 +2309,7 @@ static void turn_off(void) {
 	rows_count = next_count = rows_changed = 0;
 	name_words[0] = next_name[0] = 0;
 	ReleaseSRWLockExclusive(&lock);
-	if (!is_halted) { hear_hidden(""); give_back(); allow_scripts(""); }
+	if (!is_halted) { hear_hidden(""); give_back(); allow_scripts(""); hear_doors(""); hear_moves(""); hear_traits(""); }
 	give_menu_back();
 	menu_was_open = choices_count = 0;
 	look_at_lenses(0);
@@ -2063,6 +2514,13 @@ static void tick(void* with) {
 	tell_spoken();
 	tell_games();
 	tell_rows();
+	static ULONGLONG next_ajar;
+	if (now >= next_ajar) {
+		next_ajar = now + AJAR_EACH;
+		tell_ajar();
+		look_at_car();
+		look_at_hands();
+	}
 	if (mods_label && now >= next_mod) {
 		next_mod = now + MODS_EVERY;
 		tell_mods();
@@ -2121,6 +2579,8 @@ static void unload(void* with) {
 	give_menu_back();
 	hear_hidden("");
 	allow_scripts("");
+	hear_doors("");
+	hear_traits("");
 	give_back();
 	AcquireSRWLockExclusive(&lock);
 	is_ours = 0;
@@ -2146,6 +2606,10 @@ static void unload(void* with) {
 	if (games_label) {
 		memset(games_label + sizeof GAMES_MARK - 1, ' ', games_room - (sizeof GAMES_MARK - 1));
 		games_label = NULL;
+	}
+	if (ajar_label) {
+		memset(ajar_label + sizeof AJAR_MARK - 1, ' ', ajar_room - (sizeof AJAR_MARK - 1));
+		ajar_label = NULL;
 	}
 	if (mods_label) {
 		memset(mods_label + sizeof MODS_MARK - 1, ' ', mods_room - (sizeof MODS_MARK - 1));
@@ -2187,6 +2651,7 @@ __declspec(dllexport) void larp_mod_main(const Host* given) {
 	write_jump(got + 0x40 * ON_MENU, on_menu);
 	for (int i = ON_SHOW; i <= ON_SHOW_JUMP; i++) write_jump(got + 0x40 * i, on_show);
 	write_jump(got + 0x40 * ON_TAB, on_tab);
+	write_jump(got + 0x40 * ON_AREA, on_area);
 	write_call(got + 0x40 * ON_LIST, on_list, 0);
 	write_call(got + 0x40 * ON_OLD_LIST, on_old_list, 0);
 	write_call(got + 0x40 * ON_FOCUS_LIST, on_focus_list, 1);
@@ -2203,6 +2668,10 @@ __declspec(dllexport) void larp_mod_main(const Host* given) {
 	press_label = 0;
 	press_heard = 0;
 	hidden_count = touched_count = 0;
+	free(doors);
+	doors = NULL;
+	doors_count = 0;
+	doors_heard[0] = 0;
 	quiet = QUIET_FOR;
 	last_number = ~0u;
 	is_on = 0;
