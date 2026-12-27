@@ -20,7 +20,7 @@ typedef struct {
 
 #define NAME "lsi-bridge"
 
-#define VERSION "1.4.0"
+#define VERSION "1.4.1"
 
 #define GAME_STAMP 1794606036u
 #define GAME_IMAGE 184995840u
@@ -107,6 +107,11 @@ static const uint32_t BOX_KINDS[] = { 0x631AD00, 0x6310470, 0x63100A0 };
 #define CAN_SWITCH 0x2838000u
 #define HAND_SIGNS 0x4F3A1D0u
 #define ARMED_SIGNS 0x4E63D10u
+#define FIND_AIMED 0x103CD40u
+#define FIND_HELD_BACK 0x103B2F0u
+#define IS_HELD_BACK 0xD1BB00u
+#define ENTER_AREA 0x1D79350u
+#define PUT_AWAY 59
 #define AREA_RULE 0x5778D0u
 #define CHARACTER_NUMBER 0x9C
 #define TRAITS_ASKED 0x10
@@ -128,11 +133,11 @@ static const uint32_t BOX_KINDS[] = { 0x631AD00, 0x6310470, 0x63100A0 };
 #define A_SCROLLER 0x45cba9cbu
 #define A_STACK 0xeee92d9fu
 
-enum { ON_ACTION, ON_WORLD, ON_LIST, ON_OLD_LIST, ON_MAKE, ON_FOCUS_LIST, ON_FOCUS_WORLD, ON_FOCUS_MAKE, ON_END, ON_TAP, ON_HOLD, ON_BUTTONS, ON_ROWS_END, ON_VIEW, ON_MENU, ON_SHOW, ON_SHOW_NEW, ON_SHOW_JUMP, ON_TAB, ON_AREA, CALLS };
-static const uint32_t CALL_AT[CALLS] = { 0x504791, 0x6FC1A1, 0x6FC1BF, 0x6FB31E, 0x6FC214, 0x6FBEE0, 0x6FBECC, 0x6FBF33, 0x6FAE80, 0x42CE23, 0x42CE64, 0x226128C, 0xCABDE9, 0x7A4689, 0x2329EC4, 0x66A9D0, 0x1CC01C9, 0x669EE1, 0x2A2F963, 0x5778AC };
+enum { ON_ACTION, ON_WORLD, ON_LIST, ON_OLD_LIST, ON_MAKE, ON_FOCUS_LIST, ON_FOCUS_WORLD, ON_FOCUS_MAKE, ON_END, ON_TAP, ON_HOLD, ON_BUTTONS, ON_ROWS_END, ON_VIEW, ON_MENU, ON_SHOW, ON_SHOW_NEW, ON_SHOW_JUMP, ON_TAB, ON_AREA, ON_AIMED, ON_HELD_BACK, ON_MAY_FIRE, ON_ENTER, CALLS };
+static const uint32_t CALL_AT[CALLS] = { 0x504791, 0x6FC1A1, 0x6FC1BF, 0x6FB31E, 0x6FC214, 0x6FBEE0, 0x6FBECC, 0x6FBF33, 0x6FAE80, 0x42CE23, 0x42CE64, 0x226128C, 0xCABDE9, 0x7A4689, 0x2329EC4, 0x66A9D0, 0x1CC01C9, 0x669EE1, 0x2A2F963, 0x5778AC, 0x103B0A4, 0x103B0AC, 0x2C7C246, 0x40F33A4 };
 
 static uint8_t call_start(int which) { return which == ON_SHOW_JUMP ? 0x85 : 0xe8; }
-static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LIST, DRAW_IN_LIST, MAKE_IN_WORLD, DRAW_IN_LIST, DRAW_FOCUS_WORLD, MAKE_FOCUS_WORLD, DRAW_FOCUS, RUN_PRESS, RUN_PRESS, DRAW_IN_LIST, END_ROWS, TURN_VIEW, SAY_WHAT, SHOW_PART, SHOW_PART, SHOW_PART, FIND_TAB, AREA_RULE };
+static const uint32_t CALL_TO[CALLS] = { APPLY_PROMPT, DRAW_IN_WORLD, DRAW_IN_LIST, DRAW_IN_LIST, MAKE_IN_WORLD, DRAW_IN_LIST, DRAW_FOCUS_WORLD, MAKE_FOCUS_WORLD, DRAW_FOCUS, RUN_PRESS, RUN_PRESS, DRAW_IN_LIST, END_ROWS, TURN_VIEW, SAY_WHAT, SHOW_PART, SHOW_PART, SHOW_PART, FIND_TAB, AREA_RULE, FIND_AIMED, FIND_HELD_BACK, IS_HELD_BACK, ENTER_AREA };
 
 #define ACTION_CODE 0x24
 #define WANT_VISIBLE 0xAF
@@ -1497,6 +1502,53 @@ static uint8_t on_area(const void* at, uint32_t number, const uint32_t* rules, c
 	return !is_free;
 }
 
+static void on_enter(const uint8_t* character, const uint32_t* rules, const uint32_t* left) {
+	uint32_t ours[4];
+	if (is_on && own_number && character && *(const uint32_t*)(character + CHARACTER_NUMBER) == own_number && rules[PUT_AWAY >> 5] & free_areas[PUT_AWAY >> 5] & 1u << (PUT_AWAY & 31)) {
+		memcpy(ours, rules, sizeof ours);
+		ours[PUT_AWAY >> 5] &= ~(1u << (PUT_AWAY & 31));
+		rules = ours;
+		if (lines++ < MOST_LINES) say("own character: the weapon stays in hand on the way in");
+	}
+	((void (*)(const void*, const void*, const void*))(base + ENTER_AREA))(character, rules, left);
+}
+
+static volatile int wants_aim;
+static int is_own(const uint8_t* character) {
+	return is_on && wants_aim && character && own_number && *(const uint32_t*)(character + CHARACTER_NUMBER) == own_number;
+}
+static void tell_aim(int* was, int is, const char* what) {
+	char line[100];
+	if (*was == is) return;
+	*was = is;
+	if (lines++ >= MOST_LINES) return;
+	snprintf(line, sizeof line, "own character: %s: %d%d%d", what, is & 1, is >> 1 & 1, is >> 2 & 1);
+	say(line);
+}
+static int held_back;
+static uint64_t on_aimed(uint8_t* aiming, void* from, void* to, void* rest) {
+	uint64_t is = ((uint64_t (*)(void*, void*, void*, void*))(base + FIND_AIMED))(aiming, from, to, rest);
+	if (!is_own(*(uint8_t**)(aiming + 8))) return is;
+	held_back = (aiming[0x15F0] != 0) | (aiming[0x15F2] != 0) << 1;
+	aiming[0x15F0] = aiming[0x15F2] = 0;
+	return is;
+}
+static uint64_t on_held_back(uint8_t* aiming) {
+	static int was;
+	uint64_t is = ((uint64_t (*)(void*))(base + FIND_HELD_BACK))(aiming);
+	if (!is_own(*(uint8_t**)(aiming + 8))) return is;
+	tell_aim(&was, held_back | (aiming[0x15F3] != 0) << 2, "may not fire where it aims, not here");
+	aiming[0x15F3] = 0;
+	return is;
+}
+static uint8_t on_may_fire(uint8_t* character, uint32_t hand) {
+	static int was;
+	uint8_t is = ((uint8_t (*)(void*, uint32_t))(base + IS_HELD_BACK))(character, hand);
+	if (!is_own(character)) return is;
+	tell_aim(&was, is != 0, "may not fire at whom it aims, not here");
+	return 0;
+}
+
 static void look_at_hands(void) {
 	static int was = -1;
 	uint32_t number = own_number;
@@ -1579,6 +1631,7 @@ static void hear_traits(const char* from) {
 	uint32_t asked[MOST_TRAITS], number = 0, areas[3] = { 0 };
 	wants_car = strstr(from, "|car") || strstr(from, ",car");
 	if (!wants_car) give_car_back();
+	wants_aim = strstr(from, "|aim") || strstr(from, ",aim");
 	int count = 0, watched = 0;
 	for (from = strpbrk(from, "|,"); from && count < MOST_TRAITS; from = strpbrk(from + 1, "|,")) {
 		uint32_t which;
@@ -1587,8 +1640,8 @@ static void hear_traits(const char* from) {
 		if (sscanf(from + 1, "%4u", &which) == 1 && which < TRAITS) asked[count++] = which;
 	}
 	for (int i = 0; i < 3; i++) free_areas[i] = areas[i];
-	if (!areas[0] && !areas[1] && !areas[2]) own_number = 0;
-	if (!count && !watched && !traits_count && !areas[0] && !areas[1] && !areas[2]) return;
+	if (!areas[0] && !areas[1] && !areas[2] && !wants_aim) own_number = 0;
+	if (!count && !watched && !traits_count && !areas[0] && !areas[1] && !areas[2] && !wants_aim) return;
 	uint8_t* character = *(uint8_t* volatile*)(base + OWN_CHARACTER);
 	if (!character || !read_at(GetCurrentProcess(), character + CHARACTER_NUMBER, &number, sizeof number)) { traits_count = 0; own_number = 0; return; }
 	own_number = number;
@@ -2652,6 +2705,10 @@ __declspec(dllexport) void larp_mod_main(const Host* given) {
 	for (int i = ON_SHOW; i <= ON_SHOW_JUMP; i++) write_jump(got + 0x40 * i, on_show);
 	write_jump(got + 0x40 * ON_TAB, on_tab);
 	write_jump(got + 0x40 * ON_AREA, on_area);
+	write_jump(got + 0x40 * ON_AIMED, on_aimed);
+	write_jump(got + 0x40 * ON_HELD_BACK, on_held_back);
+	write_jump(got + 0x40 * ON_MAY_FIRE, on_may_fire);
+	write_jump(got + 0x40 * ON_ENTER, on_enter);
 	write_call(got + 0x40 * ON_LIST, on_list, 0);
 	write_call(got + 0x40 * ON_OLD_LIST, on_old_list, 0);
 	write_call(got + 0x40 * ON_FOCUS_LIST, on_focus_list, 1);
